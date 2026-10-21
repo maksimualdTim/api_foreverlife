@@ -1,0 +1,154 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Models\BinaryTreeNode;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\Package;
+use App\Models\PackageEntitlement;
+use App\Models\PackageUpgradeRule;
+use App\Models\PackageVariant;
+use App\Models\Product;
+use App\Models\ProductRegion;
+use App\Models\PvEvent;
+use App\Models\Region;
+use App\Models\User;
+use App\Services\ActivityPeriodService;
+use App\Services\BonusSettlementService;
+use App\Services\CartService;
+use App\Services\OrderService;
+use App\Services\ProjectionService;
+use Carbon\CarbonImmutable;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+final class MlmPropagationTest extends TestCase
+{
+    use LazilyRefreshDatabase;
+
+    private function pv(User $user, string $amount, bool $upgrade = false): void
+    {
+        $period = app(ActivityPeriodService::class)->at();
+        $order = Order::factory()->create(['user_id' => $user->id, 'activity_period_id' => $period->id]);
+        $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount, 'type' => $upgrade ? 'package_upgrade' : 'product_purchase']);
+        PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'is_upgrade' => $upgrade]);
+    }
+
+    public function test_inactive_intermediates_do_not_block_pv_and_root_activation_uses_prior_branch_volume(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
+        $root = User::factory()->create();
+        $middle = User::factory()->create();
+        $leaf = User::factory()->create();
+        $right = User::factory()->create();
+        BinaryTreeNode::create(['user_id' => $root->id]);
+        BinaryTreeNode::create(['user_id' => $middle->id, 'parent_user_id' => $root->id, 'position' => 'left']);
+        BinaryTreeNode::create(['user_id' => $leaf->id, 'parent_user_id' => $middle->id, 'position' => 'right']);
+        BinaryTreeNode::create(['user_id' => $right->id, 'parent_user_id' => $root->id, 'position' => 'right']);
+        $this->pv($leaf, '250');
+        $this->pv($right, '300');
+        $period = app(ActivityPeriodService::class)->at();
+
+        app(ProjectionService::class)->reconcile($period, [$leaf->id, $right->id]);
+
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '250', 'right_volume_with_upgrade' => '300', 'left_volume_without_upgrade' => '250']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $middle->id, 'right_volume_with_upgrade' => '250']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => false, 'left_pv' => '250', 'right_pv' => '300', 'binary' => '0']);
+        $this->pv($root, '25');
+        app(ProjectionService::class)->reconcile($period, [$root->id]);
+        app(ProjectionService::class)->reconcile($period, [$leaf->id, $root->id]);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => true, 'binary' => '20.00', 'left_pv' => '250']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '250']);
+        $this->assertSame('0.00', $root->fresh()->balance);
+        $this->assertSame('0.00', $root->fresh()->gift_balance);
+        $this->travelTo(CarbonImmutable::parse('2026-11-08', 'Asia/Tashkent'));
+        config(['services.telegram.bot_token' => 'test', 'services.telegram.transfers_chat_id' => '-123']);
+        Http::preventStrayRequests();
+        Http::fake(['https://api.telegram.org/bottest/sendMessage' => Http::response(['ok' => true])]);
+        app(BonusSettlementService::class)->settle($period);
+        $this->assertSame('20.00', $root->fresh()->balance);
+        $this->assertSame('0.00', $middle->fresh()->balance);
+        $this->assertSame('7.50', $root->fresh()->gift_balance);
+        $next = app(ActivityPeriodService::class)->at();
+        $this->pv($root, '25');
+        app(ProjectionService::class)->reconcile($next, [$root->id]);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'activity_period_id' => $next->id, 'left_pv' => '0', 'right_pv' => '0', 'binary' => '0']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '250', 'right_volume_with_upgrade' => '300']);
+        Http::assertSentCount(2);
+
+    }
+
+    public function test_activation_reconciles_all_twenty_five_pv_once_and_upgrade_only_changes_with_upgrade_stream(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
+        $root = User::factory()->create();
+        $middle = User::factory()->create();
+        $leaf = User::factory()->create();
+        BinaryTreeNode::create(['user_id' => $root->id]);
+        BinaryTreeNode::create(['user_id' => $middle->id, 'parent_user_id' => $root->id, 'position' => 'left']);
+        BinaryTreeNode::create(['user_id' => $leaf->id, 'parent_user_id' => $middle->id, 'position' => 'left']);
+        DB::table('binary_tree_volumes')->insert(['user_id' => $root->id, 'left_volume_with_upgrade' => '1500', 'right_volume_with_upgrade' => '1500', 'left_volume_without_upgrade' => '1000', 'right_volume_without_upgrade' => '1000']);
+        $period = app(ActivityPeriodService::class)->at();
+        $this->pv($leaf, '15');
+        app(ProjectionService::class)->reconcile($period, [$leaf->id]);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1500']);
+        $this->pv($leaf, '10');
+        app(ProjectionService::class)->reconcile($period, [$leaf->id]);
+        app(ProjectionService::class)->reconcile($period, [$leaf->id]);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1525', 'left_volume_without_upgrade' => '1025']);
+        $this->assertSame(1, $root->fresh()->current_rank);
+        $this->pv($leaf, '250', true);
+        app(ProjectionService::class)->reconcile($period, [$leaf->id]);
+        app(ProjectionService::class)->reconcile($period, [$leaf->id]);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1775', 'left_volume_without_upgrade' => '1025']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'left_pv' => '275', 'left_pv_without_upgrade' => '25']);
+        $this->assertDatabaseHas('rank_volume_baselines', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1500']);
+        $this->assertDatabaseCount('volume_contributions', 2);
+    }
+
+    public function test_real_upgrade_reaches_inactive_ancestors_updates_rank_and_leaves_ordinary_stream_unchanged(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
+        $root = User::factory()->create();
+        $middle = User::factory()->create();
+        $leaf = User::factory()->create(['balance' => '1000']);
+        $unrelated = User::factory()->create();
+        BinaryTreeNode::create(['user_id' => $root->id]);
+        BinaryTreeNode::create(['user_id' => $middle->id, 'parent_user_id' => $root->id, 'position' => 'left']);
+        BinaryTreeNode::create(['user_id' => $leaf->id, 'parent_user_id' => $middle->id, 'position' => 'right']);
+        DB::table('binary_tree_volumes')->insert(['user_id' => $root->id, 'left_volume_with_upgrade' => '1200', 'right_volume_with_upgrade' => '1500', 'left_volume_without_upgrade' => '900', 'right_volume_without_upgrade' => '1000']);
+        $product = Product::factory()->has(ProductRegion::factory()->state(['region' => 'uz', 'stock' => 10]), 'regions')->create();
+        $source = PackageVariant::factory()->create();
+        $source->products()->attach($product, ['quantity' => 1]);
+        $target = PackageVariant::factory()->for(Package::factory()->state(['program' => 'C', 'pv' => '500', 'activity_periods' => 15, 'prices' => ['UZ' => '400.00']]))->create();
+        $rule = PackageUpgradeRule::factory()->create(['source_variant_id' => $source->id, 'target_variant_id' => $target->id]);
+        $rule->products()->attach($product, ['quantity' => 1]);
+        DB::table('payment_settings')->where('id', 1)->update(['usd_uzs_rate' => '10000']);
+        $data = ['wallet' => 'regular_balance', 'delivery_method' => 'office_pickup', 'region_id' => Region::factory()->create()->id];
+        $cart = app(CartService::class);
+        $orders = app(OrderService::class);
+        $cart->add($leaf, ['type' => 'package_purchase', 'package_variant_id' => $source->id]);
+        $orders->checkout($leaf, [...$data, 'idempotency_key' => (string) Str::uuid()]);
+        $period = app(ActivityPeriodService::class)->at();
+        app(ProjectionService::class)->reconcile($period, [$leaf->id]);
+        $this->assertSame(-1, $root->fresh()->current_rank);
+        $cart->add($leaf, ['type' => 'package_upgrade', 'upgrade_rule_id' => $rule->id, 'entitlement_id' => PackageEntitlement::sole()->id]);
+        $this->actingAs($leaf)->postJson('/api/v1/ru/checkout', [...$data, 'wallet' => 'gift_balance', 'idempotency_key' => (string) Str::uuid()])->assertJsonValidationErrors('wallet');
+        $orders->checkout($leaf, [...$data, 'idempotency_key' => (string) Str::uuid()]);
+        app(ProjectionService::class)->reconcile($period, [$leaf->id]);
+        app(ProjectionService::class)->reconcile($period, [$leaf->id]);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1700', 'left_volume_without_upgrade' => '1150']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => false, 'left_pv' => '500', 'left_pv_without_upgrade' => '250', 'binary' => '0']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $middle->id, 'right_volume_with_upgrade' => '500', 'right_volume_without_upgrade' => '250']);
+        $this->assertSame(1, $root->fresh()->current_rank);
+        $this->assertDatabaseMissing('user_period_activities', ['user_id' => $unrelated->id]);
+        $this->assertSame('600.00', $leaf->fresh()->balance);
+        $this->assertSame('0.00', $root->fresh()->balance);
+    }
+}

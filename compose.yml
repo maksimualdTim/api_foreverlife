@@ -1,0 +1,59 @@
+services:
+  postgres:
+    image: postgres:18.4
+    container_name: foreverlife-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: foreverlife
+      POSTGRES_USER: foreverlife
+      POSTGRES_PASSWORD: mysecretpassword
+
+    ports:
+      - "5433:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql
+
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "pg_isready -U foreverlife -d foreverlife"
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:8.10.2
+    container_name: foreverlife-redis
+    restart: unless-stopped
+
+    ports:
+      - "6379:6379"
+
+    volumes:
+      - redis_data:/data
+
+    command:
+      [
+        "redis-server",
+        "--appendonly",
+        "yes"
+      ]
+
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "redis-cli",
+          "ping"
+        ]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:
+  redis_data:

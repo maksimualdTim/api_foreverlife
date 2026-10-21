@@ -1,0 +1,50 @@
+<?php
+
+namespace App\Providers;
+
+use App\Models\User;
+use App\Services\Auth\MobileTokenService;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\ServiceProvider;
+
+class AppServiceProvider extends ServiceProvider
+{
+    /**
+     * Register any application services.
+     */
+    public function register(): void
+    {
+        //
+    }
+
+    /**
+     * Bootstrap any application services.
+     */
+    public function boot(): void
+    {
+        /*
+         * The bearer token authenticates the request; the token record is kept
+         * on the request for impersonation and password-change checks.
+         */
+        Auth::viaRequest('access-token', function (Request $request): ?User {
+            $tokens = app(MobileTokenService::class);
+            $record = $tokens->access($request->bearerToken());
+            $user = $record === null ? null : $tokens->user($record);
+            if ($user !== null) {
+                $request->attributes->set('access_token', $record);
+            }
+
+            return $user;
+        });
+
+        RateLimiter::for('auth-flows', function (Request $request): Limit {
+            $route = $request->route()?->getName();
+            $attempts = in_array($route, ['auth.login', 'auth.register.verify', 'auth.password.verify'], true) ? 10 : 5;
+
+            return Limit::perMinute($attempts)->by($route.'|'.($request->user()?->id ?? $request->ip()));
+        });
+    }
+}
