@@ -5,6 +5,7 @@ use App\Http\Middleware\EnsureAdmin;
 use App\Http\Middleware\EnsureGuest;
 use App\Http\Middleware\EnsureOfficeIsAvailable;
 use App\Http\Middleware\FlowSession;
+use App\Http\Middleware\HorizonBasicAuth;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -33,6 +34,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'guest' => EnsureGuest::class,
             'flow' => FlowSession::class,
             'api.context' => ApiContext::class,
+            'horizon.basic' => HorizonBasicAuth::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
