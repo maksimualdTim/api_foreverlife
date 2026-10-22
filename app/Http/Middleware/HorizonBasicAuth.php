@@ -14,8 +14,8 @@ class HorizonBasicAuth
         $pass = $request->getPassword();
 
         if ($user && $pass && 
-            hash_equals(env('HORIZON_USER', ''), $user) && 
-            hash_equals(env('HORIZON_PASSWORD', ''), $pass)) {
+            hash_equals(config('horizon.user', ''), $user) && 
+            hash_equals(config('horizon.password', ''), $pass)) {
             return $next($request);
         }
 

@@ -4,6 +4,9 @@ use Illuminate\Support\Str;
 
 return [
 
+    'user' => env('HORIZON_USER'),
+    'password' => env('HORIZON_PASSWORD'),
+
     /*
     |--------------------------------------------------------------------------
     | Horizon Name
