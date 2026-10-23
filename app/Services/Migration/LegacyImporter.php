@@ -707,9 +707,19 @@ final class LegacyImporter
                 );
             $targetUserId =
                 (int) $targetUserId;
-            foreach (['BALANCE', 'GIFT_BALANCE'] as $asset) {
-                LedgerAccount::firstOrCreate(['user_id' => $targetUserId, 'asset_code' => $asset], ['type' => 'user']);
-            }
+            /*
+             * Plain insert, not firstOrCreate(): inside a transaction
+             * createOrFirst() opens a SAVEPOINT per call, and every
+             * subtransaction XID holds a lock-table slot until COMMIT.
+             * Thousands of users exhaust max_locks_per_transaction.
+             * The target is verified empty, so no existence check is needed.
+             */
+            $this->target
+                ->table('ledger_accounts')
+                ->insert([
+                    ['user_id' => $targetUserId, 'asset_code' => 'BALANCE', 'type' => 'user'],
+                    ['user_id' => $targetUserId, 'asset_code' => 'GIFT_BALANCE', 'type' => 'user'],
+                ]);
             if (! $user['gift_balance']->isZero()) {
                 $this->wallets->post(User::findOrFail($targetUserId), WalletType::GiftBalance, (string) $user['gift_balance'], 'legacy_import', $source->market.':gift:'.$user['id'], ['opening_balance' => true, 'legacy_user_id' => $user['id'], 'source' => $source->connection]);
             }
