@@ -57,7 +57,7 @@ final class StorefrontCommerceTest extends TestCase
         $this->checkoutData();
 
         $this->getJson('/api/v1/ru/cart')->assertOk()
-            ->assertJsonPath('quote.lines.0.image', $product->gallery[0]['src'])
+            ->assertJsonPath('quote.lines.0.image', config('app.url').$product->gallery[0]['src'])
             ->assertJsonPath('quote.lines.0.unitsTotal', '90.00')
             ->assertJsonPath('quote.lines.0.linePoints', '80.00');
         $this->getJson('/api/v1/ru/favorites')->assertOk();

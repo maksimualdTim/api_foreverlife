@@ -22,6 +22,7 @@ use App\Services\ShopCatalog;
 use App\Services\ShoppingIntentService;
 use App\Services\ShoppingRegion;
 use App\Support\FrontendPaths;
+use App\Support\MediaUrl;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -172,10 +173,10 @@ final class StorefrontController extends Controller
             'delivery' => array_values(array_filter([$order->delivery_snapshot['region'] ?? null, $order->delivery_snapshot['district'] ?? null, $order->delivery_snapshot['address'] ?? null, $order->delivery_snapshot['postal_code'] ?? null])),
             'url' => FrontendPaths::officeOrder($order->public_id),
             'items' => $order->items->map(fn ($item): array => [
-                'id' => $item->id, 'type' => $item->type, 'name' => $item->name, 'image' => $item->image ?? ($item->contents[0]['image'] ?? null), 'quantity' => $item->quantity,
+                'id' => $item->id, 'type' => $item->type, 'name' => $item->name, 'image' => MediaUrl::absolute($item->image ?? ($item->contents[0]['image'] ?? null)), 'quantity' => $item->quantity,
                 'unitPrice' => (string) $item->original_price, 'unitsTotal' => (string) $item->line_total, 'points' => (string) $item->pv,
                 'program' => isset($item->snapshot['program']) ? ['label' => strtoupper($programLabels[$item->snapshot['program']] ?? $item->snapshot['program']), 'months' => (int) ($item->snapshot['activity_periods'] ?? 0)] : null,
-                'contents' => $item->type === 'product_purchase' ? [] : array_map(fn (array $content): array => ['name' => $content['name'], 'quantity' => (int) $content['quantity'], 'image' => $content['image'] ?? null], $item->contents),
+                'contents' => $item->type === 'product_purchase' ? [] : array_map(fn (array $content): array => ['name' => $content['name'], 'quantity' => (int) $content['quantity'], 'image' => MediaUrl::absolute($content['image'] ?? null)], $item->contents),
             ])->all(),
         ]]);
     }
@@ -193,10 +194,10 @@ final class StorefrontController extends Controller
                     $item = new CartItem(['type' => 'package_upgrade', 'upgrade_rule_id' => $rule->id, 'entitlement_id' => $entitlement->id, 'quantity' => 1]);
                     $line = $this->cart->quote($request->user(), collect([$item]))['lines'][0];
                     if ($line['available']) {
-                        $options[] = ['ruleId' => $rule->id, 'entitlementId' => $entitlement->id, 'name' => $line['name'], 'image' => $line['image'],
+                        $options[] = ['ruleId' => $rule->id, 'entitlementId' => $entitlement->id, 'name' => $line['name'], 'image' => MediaUrl::absolute($line['image']),
                             'source' => trim(($line['snapshot']['source']['name'] ?? '').' / '.($line['snapshot']['source']['variant'] ?? ''), ' /'),
                             'unitsTotal' => $line['line_total'], 'localTotal' => $line['original_line_total'], 'points' => $line['line_pv'], 'expiresAt' => $line['snapshot']['expires_at'],
-                            'contents' => array_map(fn (array $content): array => ['name' => $content['name'], 'quantity' => $content['quantity'], 'image' => $content['image']], $line['contents'])];
+                            'contents' => array_map(fn (array $content): array => ['name' => $content['name'], 'quantity' => $content['quantity'], 'image' => MediaUrl::absolute($content['image'])], $line['contents'])];
                     }
                 } catch (ValidationException) {
                     continue;
@@ -240,7 +241,7 @@ final class StorefrontController extends Controller
                 'type' => $line['type'],
                 'name' => $line['name'],
                 // Programs without their own photo show their first product.
-                'image' => $line['image'] ?? ($line['contents'][0]['image'] ?? null),
+                'image' => MediaUrl::absolute($line['image'] ?? ($line['contents'][0]['image'] ?? null)),
                 'quantity' => $line['quantity'],
                 'available' => $line['available'],
                 'error' => $line['error'] ?? null,
@@ -252,7 +253,7 @@ final class StorefrontController extends Controller
                 'url' => isset($line['snapshot']['slug']) ? FrontendPaths::product($locale, $line['snapshot']['slug']) : null,
                 'program' => isset($line['snapshot']['program']) ? ['label' => strtoupper($programLabels[$line['snapshot']['program']] ?? $line['snapshot']['program']),
                     'variant' => $line['snapshot']['variant'] ?? null, 'months' => (int) ($line['snapshot']['activity_periods'] ?? 0), 'points' => (string) ($line['snapshot']['pv'] ?? '0')] : null,
-                'contents' => $line['type'] === 'product_purchase' ? [] : array_map(fn (array $content): array => ['name' => $content['name'], 'quantity' => $content['quantity'], 'image' => $content['image']], $line['contents'] ?? []),
+                'contents' => $line['type'] === 'product_purchase' ? [] : array_map(fn (array $content): array => ['name' => $content['name'], 'quantity' => $content['quantity'], 'image' => MediaUrl::absolute($content['image'])], $line['contents'] ?? []),
             ], $quote['lines']),
             'total' => $quote['total'],
             'localTotal' => $quote['original_total'],

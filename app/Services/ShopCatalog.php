@@ -13,6 +13,7 @@ use App\Models\ProductCategory;
 use App\Models\ProductRegion;
 use App\Models\User;
 use App\Support\FrontendPaths;
+use App\Support\MediaUrl;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -222,7 +223,7 @@ final class ShopCatalog
             return null;
         }
 
-        return ['src' => $image['src'], 'srcset' => ($image['srcset'] ?? '') === '' ? null : $image['srcset'],
+        return ['src' => MediaUrl::absolute($image['src']), 'srcset' => ($image['srcset'] ?? '') === '' ? null : MediaUrl::srcset($image['srcset']),
             'width' => isset($image['width']) ? (int) $image['width'] : null, 'height' => isset($image['height']) ? (int) $image['height'] : null];
     }
 

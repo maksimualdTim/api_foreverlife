@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Models\Package;
 use Database\Seeders\ProductSeeder;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 /** Catalogue data behind the public website pages (rendered by the Next.js frontend). */
@@ -30,6 +31,26 @@ final class WebsiteApiTest extends TestCase
             ->assertJsonPath('data.0.url', '/ru/products/airia')
             ->assertJsonStructure(['data' => [['slug', 'name', 'subtitle', 'category', 'image', 'offers' => ['UZ' => ['price', 'pv', 'stock']]]]])
             ->assertJsonPath('data.3.slug', 'forever-life-sunset');
+    }
+
+    public function test_product_images_are_absolute_urls_of_files_served_by_the_api(): void
+    {
+        $image = $this->getJson('/api/v1/website/products?'.http_build_query(['slugs' => ['forever-life-silk-face']]))
+            ->assertOk()
+            ->json('data.0.image');
+
+        $this->assertSame('http://localhost/website/media/c041d5497aa5fc7c.webp', $image['src']);
+        $this->assertSame('http://localhost/website/media/a150417fc6904f76.webp 400w, http://localhost/website/media/c041d5497aa5fc7c.webp 800w', $image['srcset']);
+        $this->assertFileExists(public_path('website/media/c041d5497aa5fc7c.webp'));
+    }
+
+    public function test_uploaded_images_are_served_without_the_storage_symlink(): void
+    {
+        Storage::fake('public');
+        Storage::disk('public')->put('products/photo.png', 'image-bytes');
+
+        $this->get('/storage/products/photo.png')->assertOk();
+        $this->get('/storage/products/missing.png')->assertNotFound();
     }
 
     public function test_product_cards_require_slugs(): void

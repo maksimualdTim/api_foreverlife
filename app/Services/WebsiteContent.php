@@ -20,6 +20,8 @@ final class WebsiteContent
     /** Storefront region keys and the markets they price for. */
     private const MARKETS = ['uz' => 'UZ', 'kk' => 'KZ'];
 
+    public function __construct(private readonly ShopCatalog $catalog) {}
+
     /** @return list<string> Slugs of every catalogue product, for the sitemap. */
     public function productSlugs(): array
     {
@@ -58,7 +60,7 @@ final class WebsiteContent
                 'name' => $translation['name'],
                 'subtitle' => $translation['product_type'],
                 'category' => $translation['category'],
-                'image' => $product->gallery[0] ?? null,
+                'image' => $this->catalog->image($product->gallery[0] ?? null),
                 'offers' => $offers,
             ];
         }
