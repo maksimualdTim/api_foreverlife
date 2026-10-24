@@ -1,0 +1,28 @@
+<?php
+
+return [
+    'forbidden' => 'Этот материал пока недоступен для вашего статуса.',
+    'videoUnavailable' => 'Видео недоступно.',
+    'materialUnavailable' => 'Материал не найден или недоступен.',
+    'categoryNotEmpty' => 'Сначала удалите или перенесите содержимое категории.',
+    'translationKind' => 'Связывать можно только материалы одного типа.',
+    'translationSelf' => 'Нельзя связать материал с самим собой.',
+    'translationSection' => 'Нельзя связать разделы обучения и медиа.',
+    'translationCategory' => 'Переводы видео должны находиться в переводах одной категории.',
+    'translationSameLanguage' => 'Версии должны быть на разных языках.',
+    'translationAlreadyLinked' => 'Выбранная версия уже связана с другой группой. Сначала отвяжите её.',
+    'translationExists' => 'Для этого языка версия уже есть.',
+    'unlinkFirst' => 'Сначала отвяжите языковые версии видео.',
+    'firstStepVideo' => 'Выберите опубликованное видео на языке шага.',
+    'eventJoinUrlRequired' => 'Для онлайн-события нужна ссылка на подключение.',
+    'broadcastEmpty' => 'Добавьте текст или файл.',
+    'broadcastTooLong' => 'Текст длиннее :max символов.',
+    'broadcastFileTooLarge' => 'Telegram принимает файлы до 50 МБ.',
+    'telegramInitDataInvalid' => 'Не удалось подтвердить вход через Telegram. Откройте приложение заново.',
+    'telegramInitDataExpired' => 'Сеанс Telegram устарел. Закройте и снова откройте приложение.',
+    'telegramOtherAccountLinked' => 'К этому аккаунту уже привязан другой Telegram.',
+    'telegramImpersonation' => 'Нельзя привязать Telegram во время входа под другим пользователем.',
+    'botWelcome' => "Добро пожаловать в Forever Life!\n\nОткройте личный кабинет прямо в Telegram: баланс, заказы, структура и обучение MITI.",
+    'botOpenCabinet' => 'Открыть кабинет',
+    'botMigration' => "MITI теперь в личном кабинете Forever Life.\n\nОткройте новый бот, чтобы смотреть обучение и получать новости: :link",
+];

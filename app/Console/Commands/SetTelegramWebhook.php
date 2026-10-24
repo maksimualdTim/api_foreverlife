@@ -29,7 +29,7 @@ final class SetTelegramWebhook extends Command
             return self::FAILURE;
         }
         try {
-            $bot->call('setWebhook', ['url' => $url, 'secret_token' => $secret, 'allowed_updates' => ['message']]);
+            $bot->call('setWebhook', ['url' => $url, 'secret_token' => $secret, 'allowed_updates' => ['message', 'my_chat_member']]);
         } catch (RuntimeException $exception) {
             $this->error($exception->getMessage());
 

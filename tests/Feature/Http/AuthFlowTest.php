@@ -133,13 +133,16 @@ class AuthFlowTest extends TestCase
         $this->assertNotSame($oldId, $this->flowState('registration.pending.id'));
     }
 
-    public function test_optional_telegram_linking_endpoints_are_unavailable(): void
+    public function test_telegram_can_only_be_linked_with_verified_mini_app_init_data(): void
     {
-        $this->signIn(User::factory()->create());
+        $user = User::factory()->create();
+        $this->signIn($user);
 
-        $this->api('GET', '/telegram/link')->assertNotFound();
-        $this->api('POST', '/telegram/link')->assertNotFound();
-        $this->api('DELETE', '/telegram/link')->assertNotFound();
+        $this->api('GET', '/telegram/link')->assertStatus(405);
+        $this->api('DELETE', '/telegram/link')->assertStatus(405);
+        $this->api('POST', '/telegram/link')->assertUnprocessable()->assertJsonValidationErrors('init_data');
+        $this->api('POST', '/telegram/link', ['init_data' => 'user=%7B%22id%22%3A1%7D&auth_date=1&hash=00'])->assertUnprocessable();
+        $this->assertNull($user->refresh()->telegram_user_id);
         $this->assertDatabaseCount('telegram_verifications', 0);
     }
 

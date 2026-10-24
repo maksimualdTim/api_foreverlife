@@ -18,7 +18,7 @@ class TelegramWebhookCommandTest extends TestCase
         $this->artisan('telegram:webhook:set', ['url' => 'https://example.com/api/telegram/webhook'])->assertSuccessful();
         $this->artisan('telegram:webhook:unset')->assertSuccessful();
         Http::assertSent(fn ($request): bool => str_ends_with($request->url(), '/setWebhook') && $request['secret_token'] === 'test_secret'
-            && $request['url'] === 'https://example.com/api/telegram/webhook' && $request['allowed_updates'] === ['message']);
+            && $request['url'] === 'https://example.com/api/telegram/webhook' && $request['allowed_updates'] === ['message', 'my_chat_member']);
         $this->assertFalse(Http::recorded()->last()[0]['drop_pending_updates']);
     }
 

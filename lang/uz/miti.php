@@ -1,0 +1,28 @@
+<?php
+
+return [
+    'forbidden' => 'Bu material hozircha statusingiz uchun mavjud emas.',
+    'videoUnavailable' => 'Video mavjud emas.',
+    'materialUnavailable' => 'Material topilmadi yoki mavjud emas.',
+    'categoryNotEmpty' => 'Avval kategoriya tarkibini o‘chiring yoki ko‘chiring.',
+    'translationKind' => 'Faqat bir xil turdagi materiallarni bog‘lash mumkin.',
+    'translationSelf' => 'Materialni o‘zi bilan bog‘lab bo‘lmaydi.',
+    'translationSection' => 'Ta’lim va media bo‘limlarini bog‘lab bo‘lmaydi.',
+    'translationCategory' => 'Video tarjimalari bitta kategoriyaning tarjimalarida bo‘lishi kerak.',
+    'translationSameLanguage' => 'Versiyalar turli tillarda bo‘lishi kerak.',
+    'translationAlreadyLinked' => 'Tanlangan versiya boshqa guruhga bog‘langan. Avval uni ajrating.',
+    'translationExists' => 'Bu til uchun versiya allaqachon mavjud.',
+    'unlinkFirst' => 'Avval videoning til versiyalarini ajrating.',
+    'firstStepVideo' => 'Qadam tilidagi e’lon qilingan videoni tanlang.',
+    'eventJoinUrlRequired' => 'Onlayn tadbir uchun ulanish havolasi kerak.',
+    'broadcastEmpty' => 'Matn yoki fayl qo‘shing.',
+    'broadcastTooLong' => 'Matn :max belgidan uzun.',
+    'broadcastFileTooLarge' => 'Telegram 50 MB gacha fayllarni qabul qiladi.',
+    'telegramInitDataInvalid' => 'Telegram orqali kirishni tasdiqlab bo‘lmadi. Ilovani qayta oching.',
+    'telegramInitDataExpired' => 'Telegram seansi eskirgan. Ilovani yopib, qayta oching.',
+    'telegramOtherAccountLinked' => 'Bu akkauntga boshqa Telegram bog‘langan.',
+    'telegramImpersonation' => 'Boshqa foydalanuvchi sifatida kirganda Telegramni bog‘lab bo‘lmaydi.',
+    'botWelcome' => "Forever Life’ga xush kelibsiz!\n\nShaxsiy kabinetni to‘g‘ridan-to‘g‘ri Telegramda oching: balans, buyurtmalar, tuzilma va MITI ta’limi.",
+    'botOpenCabinet' => 'Kabinetni ochish',
+    'botMigration' => "MITI endi Forever Life shaxsiy kabinetida.\n\nTa’limni ko‘rish va yangiliklarni olish uchun yangi botni oching: :link",
+];

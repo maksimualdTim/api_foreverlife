@@ -39,6 +39,10 @@ return [
         'bot_username' => env('TELEGRAM_BOT_USERNAME'),
         'webhook_secret' => env('TELEGRAM_WEBHOOK_SECRET'),
         'transfers_chat_id' => env('TELEGRAM_TRANSFERS_CHAT_ID'),
+        /** HTTPS entry of the cabinet as a Mini App (the Next.js /tg route). */
+        'mini_app_url' => env('TELEGRAM_MINI_APP_URL'),
+        /** How old Mini App initData may be when it signs someone in, in seconds. */
+        'init_data_ttl' => (int) env('TELEGRAM_INIT_DATA_TTL', 86400),
     ],
     'payme' => [
         'login' => env('PAYME_LOGIN', 'Paycom'),

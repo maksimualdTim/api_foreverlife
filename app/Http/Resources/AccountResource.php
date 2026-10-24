@@ -22,6 +22,7 @@ final class AccountResource extends JsonResource
             'role' => $this->role->value,
             'market' => $this->market,
             'locale' => $this->locale ?? 'ru',
+            'telegramLinked' => $this->telegram_user_id !== null,
         ];
     }
 }
