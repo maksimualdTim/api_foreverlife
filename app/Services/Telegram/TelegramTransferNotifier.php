@@ -62,4 +62,18 @@ final class TelegramTransferNotifier
             throw new RuntimeException('Telegram rejected the message.');
         }
     }
+
+    public function sendDocument(string $path, string $filename, string $caption): void
+    {
+        $token = (string) config('services.telegram.bot_token');
+        $chat = config('services.telegram.transfers_chat_id');
+        if ($token === '' || $chat === null || $chat === '') {
+            throw new RuntimeException('Telegram group is not configured.');
+        }
+        $response = Http::connectTimeout(3)->timeout(20)->attach('document', file_get_contents($path), $filename)
+            ->post('https://api.telegram.org/bot'.$token.'/sendDocument', ['chat_id' => $chat, 'caption' => $caption])->throw();
+        if ($response->json('ok') !== true) {
+            throw new RuntimeException('Telegram rejected the spreadsheet.');
+        }
+    }
 }

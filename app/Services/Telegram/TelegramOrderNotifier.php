@@ -8,7 +8,6 @@ use App\Models\Order;
 use App\Models\OutboxEvent;
 use App\Services\ActivityPeriodService;
 use Brick\Math\BigDecimal;
-use Illuminate\Support\Facades\Http;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
@@ -36,16 +35,7 @@ final class TelegramOrderNotifier
         }
         try {
             $this->writeWorkbook($order, $path);
-            $token = (string) config('services.telegram.bot_token');
-            $chat = config('services.telegram.transfers_chat_id');
-            if ($token === '' || $chat === null || $chat === '') {
-                throw new RuntimeException('Telegram group is not configured.');
-            }
-            $response = Http::connectTimeout(3)->timeout(20)->attach('document', file_get_contents($path), 'order-'.$order->public_id.'.xlsx')
-                ->post('https://api.telegram.org/bot'.$token.'/sendDocument', ['chat_id' => $chat, 'caption' => 'Заказ '.$order->public_id])->throw();
-            if ($response->json('ok') !== true) {
-                throw new RuntimeException('Telegram rejected the spreadsheet.');
-            }
+            $this->telegram->sendDocument($path, 'order-'.$order->public_id.'.xlsx', 'Заказ '.$order->public_id);
             $event->update(['payload' => [...$payload, 'document_sent_at' => now()->toISOString()]]);
         } finally {
             unlink($path);
