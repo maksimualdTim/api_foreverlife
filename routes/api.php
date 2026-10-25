@@ -4,6 +4,7 @@ use App\Http\Controllers\Admin\AdminUserController;
 use App\Http\Controllers\Admin\BonusController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\GeographyController;
+use App\Http\Controllers\Admin\GiftController;
 use App\Http\Controllers\Admin\ImpersonationController;
 use App\Http\Controllers\Admin\Miti\BroadcastController as MitiBroadcastController;
 use App\Http\Controllers\Admin\Miti\EventController as MitiEventController;
@@ -204,6 +205,14 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
         Route::patch('/settings/payments', [PaymentSettingsController::class, 'update'])->name('settings.payments.update');
         Route::get('/settings/maintenance', [OfficeMaintenanceSettingsController::class, 'index'])->name('settings.maintenance');
         Route::patch('/settings/maintenance', [OfficeMaintenanceSettingsController::class, 'update'])->name('settings.maintenance.update');
+    });
+
+    /*
+     * Partner gifts: administrators and managers (legacy rule).
+     */
+    Route::middleware(['auth', 'can:manage-gifts'])->prefix('admin/gift')->name('admin.gift.')->group(function (): void {
+        Route::get('/users', [GiftController::class, 'index'])->name('users.index');
+        Route::post('/users', [GiftController::class, 'update'])->name('users.update');
     });
 
     /*

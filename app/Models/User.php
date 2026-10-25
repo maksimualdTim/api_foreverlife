@@ -65,6 +65,9 @@ class User extends Authenticatable
             'phone_verified_at' => 'immutable_datetime',
             'activated_at' => 'immutable_datetime',
             'banned_at' => 'datetime',
+
+            'gift_received' => 'boolean',
+            'gifted_at' => 'immutable_datetime',
         ];
     }
 

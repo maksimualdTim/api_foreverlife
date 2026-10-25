@@ -45,6 +45,9 @@ class AppServiceProvider extends ServiceProvider
         // MITI content and broadcasts: administrators and managers, as in the legacy dashboard.
         Gate::define('manage-miti', fn (User $user): bool => in_array($user->role, [UserRole::Admin, UserRole::Manager], true) && $user->banned_at === null);
 
+        // Partner gifts: administrators and managers, as in the legacy dashboard.
+        Gate::define('manage-gifts', fn (User $user): bool => in_array($user->role, [UserRole::Admin, UserRole::Manager], true) && $user->banned_at === null);
+
         RateLimiter::for('auth-flows', function (Request $request): Limit {
             $route = $request->route()?->getName();
             $attempts = in_array($route, ['auth.login', 'auth.register.verify', 'auth.password.verify'], true) ? 10 : 5;
