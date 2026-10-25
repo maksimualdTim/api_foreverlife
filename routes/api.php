@@ -5,11 +5,21 @@ use App\Http\Controllers\Admin\BonusController;
 use App\Http\Controllers\Admin\CategoryController;
 use App\Http\Controllers\Admin\GeographyController;
 use App\Http\Controllers\Admin\ImpersonationController;
+use App\Http\Controllers\Admin\Miti\BroadcastController as MitiBroadcastController;
+use App\Http\Controllers\Admin\Miti\EventController as MitiEventController;
+use App\Http\Controllers\Admin\Miti\FirstStepController as MitiFirstStepController;
+use App\Http\Controllers\Admin\Miti\MaterialCategoryController as MitiMaterialCategoryController;
+use App\Http\Controllers\Admin\Miti\MaterialController as MitiMaterialController;
+use App\Http\Controllers\Admin\Miti\NewsController as MitiNewsController;
+use App\Http\Controllers\Admin\Miti\UserAccessController as MitiUserAccessController;
+use App\Http\Controllers\Admin\Miti\VideoCategoryController as MitiVideoCategoryController;
+use App\Http\Controllers\Admin\Miti\VideoController as MitiVideoController;
 use App\Http\Controllers\Admin\OfficeMaintenanceSettingsController;
 use App\Http\Controllers\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Admin\PackageController;
 use App\Http\Controllers\Admin\PaymentSettingsController;
 use App\Http\Controllers\Admin\ProductController;
+use App\Http\Controllers\Api\BunnyStreamWebhookController;
 use App\Http\Controllers\Api\CabinetController;
 use App\Http\Controllers\Api\CatalogController;
 use App\Http\Controllers\Api\MaintenanceController;
@@ -21,6 +31,8 @@ use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Auth\RegistrationController;
 use App\Http\Controllers\Auth\SponsorController;
+use App\Http\Controllers\Auth\TelegramMiniAppController;
+use App\Http\Controllers\Office\MitiController;
 use App\Http\Controllers\Office\NotificationController;
 use App\Http\Controllers\Office\PaymeTopUpController;
 use App\Http\Controllers\Office\PersonalPartnersController;
@@ -39,6 +51,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::post('/payme/merchant', PaymeMerchantController::class)->name('api.payme.merchant');
 Route::post('/telegram/webhook', TelegramWebhookController::class)->name('api.telegram.webhook');
+Route::post('/bunny/stream-webhook', BunnyStreamWebhookController::class)->middleware('throttle:120,1')->name('api.bunny.webhook');
 
 /*
 |--------------------------------------------------------------------------
@@ -55,6 +68,8 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
     Route::get('/session', [AuthController::class, 'session'])->name('auth.session');
     Route::post('/locale', [AuthController::class, 'locale'])->name('locale.update');
     Route::get('/maintenance', [MaintenanceController::class, 'show'])->name('maintenance.show');
+    // Telegram Mini App sign-in with verified initData (also when a stale session exists).
+    Route::post('/auth/telegram', [TelegramMiniAppController::class, 'authenticate'])->middleware('throttle:30,1')->name('auth.telegram');
 
     Route::middleware('guest')->group(function (): void {
         Route::post('/login', [LoginController::class, 'store'])->middleware('throttle:auth-flows')->name('auth.login');
@@ -121,6 +136,23 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
         Route::get('/notifications/unread-count', [NotificationController::class, 'unreadCount'])->name('office.notifications.unread-count');
         Route::post('/notifications/read-all', [NotificationController::class, 'markAllAsRead'])->name('office.notifications.read-all');
         Route::patch('/notifications/{notification}/read', [NotificationController::class, 'markAsRead'])->name('office.notifications.read');
+        Route::post('/telegram/link', [TelegramMiniAppController::class, 'link'])->middleware('throttle:10,1')->name('telegram.link');
+
+        Route::prefix('miti')->name('miti.')->group(function (): void {
+            Route::get('/overview', [MitiController::class, 'overview'])->name('overview');
+            Route::get('/{section}/categories', [MitiController::class, 'categories'])->whereIn('section', ['learning', 'media'])->name('categories');
+            Route::get('/{section}/categories/{category}', [MitiController::class, 'category'])->whereIn('section', ['learning', 'media'])->whereNumber('category')->name('category');
+            Route::post('/videos/{video}/playback', [MitiController::class, 'playback'])->whereNumber('video')->middleware('throttle:60,1')->name('videos.playback');
+            Route::put('/videos/{video}/progress', [MitiController::class, 'progress'])->whereNumber('video')->middleware('throttle:120,1')->name('videos.progress');
+            Route::get('/first-steps', [MitiController::class, 'firstSteps'])->name('first-steps');
+            Route::post('/first-steps/{step}/playback', [MitiController::class, 'firstStepPlayback'])->whereNumber('step')->middleware('throttle:60,1')->name('first-steps.playback');
+            Route::get('/material-categories', [MitiController::class, 'materialCategories'])->name('material-categories');
+            Route::get('/material-categories/{category}', [MitiController::class, 'materialCategory'])->whereNumber('category')->name('material-category');
+            Route::get('/materials/{material}/download', [MitiController::class, 'download'])->whereNumber('material')->middleware('throttle:30,1')->name('materials.download');
+            Route::get('/news', [MitiController::class, 'news'])->name('news');
+            Route::get('/news/{news}', [MitiController::class, 'newsItem'])->whereNumber('news')->name('news.show');
+            Route::get('/events', [MitiController::class, 'events'])->name('events');
+        });
 
         Route::prefix('{locale}')->whereIn('locale', ['ru', 'uz', 'kk'])->name('store.')->group(function (): void {
             Route::get('/cart', [StorefrontController::class, 'cart'])->name('cart');
@@ -172,5 +204,69 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
         Route::patch('/settings/payments', [PaymentSettingsController::class, 'update'])->name('settings.payments.update');
         Route::get('/settings/maintenance', [OfficeMaintenanceSettingsController::class, 'index'])->name('settings.maintenance');
         Route::patch('/settings/maintenance', [OfficeMaintenanceSettingsController::class, 'update'])->name('settings.maintenance.update');
+    });
+
+    /*
+     * MITI administration: administrators and managers (legacy rule).
+     */
+    Route::middleware(['auth', 'can:manage-miti'])->prefix('admin/miti')->name('admin.miti.')->group(function (): void {
+        Route::prefix('{section}')->whereIn('section', ['learning', 'media'])->group(function (): void {
+            Route::get('/categories', [MitiVideoCategoryController::class, 'index'])->name('categories.index');
+            Route::post('/categories', [MitiVideoCategoryController::class, 'store'])->name('categories.store');
+            Route::get('/categories/{category}', [MitiVideoCategoryController::class, 'show'])->whereNumber('category')->name('categories.show');
+            Route::post('/categories/{category}', [MitiVideoCategoryController::class, 'update'])->whereNumber('category')->name('categories.update');
+            Route::delete('/categories/{category}', [MitiVideoCategoryController::class, 'destroy'])->whereNumber('category')->name('categories.destroy');
+            Route::post('/categories/{category}/translations', [MitiVideoCategoryController::class, 'link'])->whereNumber('category')->name('categories.link');
+            Route::delete('/categories/{category}/translations', [MitiVideoCategoryController::class, 'unlink'])->whereNumber('category')->name('categories.unlink');
+
+            Route::get('/videos', [MitiVideoController::class, 'index'])->name('videos.index');
+            Route::post('/videos/upload-session', [MitiVideoController::class, 'uploadSession'])->middleware('throttle:30,1')->name('videos.upload-session');
+            Route::get('/videos/{video}', [MitiVideoController::class, 'show'])->whereNumber('video')->name('videos.show');
+            Route::post('/videos/{video}', [MitiVideoController::class, 'update'])->whereNumber('video')->name('videos.update');
+            Route::delete('/videos/{video}', [MitiVideoController::class, 'destroy'])->whereNumber('video')->name('videos.destroy');
+            Route::post('/videos/{video}/sync', [MitiVideoController::class, 'sync'])->whereNumber('video')->name('videos.sync');
+            Route::post('/videos/{video}/translations', [MitiVideoController::class, 'link'])->whereNumber('video')->name('videos.link');
+            Route::delete('/videos/{video}/translations', [MitiVideoController::class, 'unlink'])->whereNumber('video')->name('videos.unlink');
+        });
+
+        Route::get('/material-categories', [MitiMaterialCategoryController::class, 'index'])->name('material-categories.index');
+        Route::post('/material-categories', [MitiMaterialCategoryController::class, 'store'])->name('material-categories.store');
+        Route::get('/material-categories/{category}', [MitiMaterialCategoryController::class, 'show'])->whereNumber('category')->name('material-categories.show');
+        Route::patch('/material-categories/{category}', [MitiMaterialCategoryController::class, 'update'])->whereNumber('category')->name('material-categories.update');
+        Route::delete('/material-categories/{category}', [MitiMaterialCategoryController::class, 'destroy'])->whereNumber('category')->name('material-categories.destroy');
+        Route::post('/material-categories/{category}/translations', [MitiMaterialCategoryController::class, 'link'])->whereNumber('category')->name('material-categories.link');
+        Route::delete('/material-categories/{category}/translations', [MitiMaterialCategoryController::class, 'unlink'])->whereNumber('category')->name('material-categories.unlink');
+
+        Route::get('/materials', [MitiMaterialController::class, 'index'])->name('materials.index');
+        Route::post('/materials', [MitiMaterialController::class, 'store'])->name('materials.store');
+        Route::post('/materials/{material}', [MitiMaterialController::class, 'update'])->whereNumber('material')->name('materials.update');
+        Route::delete('/materials/{material}', [MitiMaterialController::class, 'destroy'])->whereNumber('material')->name('materials.destroy');
+        Route::get('/materials/{material}/download', [MitiMaterialController::class, 'download'])->whereNumber('material')->name('materials.download');
+
+        Route::get('/first-steps', [MitiFirstStepController::class, 'index'])->name('first-steps.index');
+        Route::get('/first-steps/video-options', [MitiFirstStepController::class, 'videoOptions'])->name('first-steps.video-options');
+        Route::post('/first-steps', [MitiFirstStepController::class, 'store'])->name('first-steps.store');
+        Route::patch('/first-steps/{step}', [MitiFirstStepController::class, 'update'])->whereNumber('step')->name('first-steps.update');
+        Route::delete('/first-steps/{step}', [MitiFirstStepController::class, 'destroy'])->whereNumber('step')->name('first-steps.destroy');
+
+        Route::get('/news', [MitiNewsController::class, 'index'])->name('news.index');
+        Route::post('/news', [MitiNewsController::class, 'store'])->name('news.store');
+        Route::get('/news/{news}', [MitiNewsController::class, 'show'])->whereNumber('news')->name('news.show');
+        Route::post('/news/{news}', [MitiNewsController::class, 'update'])->whereNumber('news')->name('news.update');
+        Route::delete('/news/{news}', [MitiNewsController::class, 'destroy'])->whereNumber('news')->name('news.destroy');
+
+        Route::get('/events', [MitiEventController::class, 'index'])->name('events.index');
+        Route::post('/events', [MitiEventController::class, 'store'])->name('events.store');
+        Route::get('/events/{event}', [MitiEventController::class, 'show'])->whereNumber('event')->name('events.show');
+        Route::patch('/events/{event}', [MitiEventController::class, 'update'])->whereNumber('event')->name('events.update');
+        Route::delete('/events/{event}', [MitiEventController::class, 'destroy'])->whereNumber('event')->name('events.destroy');
+
+        Route::get('/users', [MitiUserAccessController::class, 'index'])->name('users.index');
+        Route::patch('/users/{user}/rank-override', [MitiUserAccessController::class, 'updateRank'])->whereNumber('user')->name('users.rank');
+        Route::get('/subscribers', [MitiUserAccessController::class, 'subscribers'])->name('subscribers.index');
+
+        Route::get('/broadcasts', [MitiBroadcastController::class, 'index'])->name('broadcasts.index');
+        Route::post('/broadcasts', [MitiBroadcastController::class, 'store'])->middleware('throttle:10,1')->name('broadcasts.store');
+        Route::get('/broadcasts/{broadcast}', [MitiBroadcastController::class, 'show'])->whereNumber('broadcast')->name('broadcasts.show');
     });
 });

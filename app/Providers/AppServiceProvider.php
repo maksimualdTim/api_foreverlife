@@ -2,11 +2,13 @@
 
 namespace App\Providers;
 
+use App\Enums\UserRole;
 use App\Models\User;
 use App\Services\Auth\MobileTokenService;
 use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
 
@@ -39,6 +41,9 @@ class AppServiceProvider extends ServiceProvider
 
             return $user;
         });
+
+        // MITI content and broadcasts: administrators and managers, as in the legacy dashboard.
+        Gate::define('manage-miti', fn (User $user): bool => in_array($user->role, [UserRole::Admin, UserRole::Manager], true) && $user->banned_at === null);
 
         RateLimiter::for('auth-flows', function (Request $request): Limit {
             $route = $request->route()?->getName();

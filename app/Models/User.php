@@ -55,6 +55,7 @@ class User extends Authenticatable
             'expected_income' => 'decimal:2',
 
             'current_rank' => 'integer',
+            'miti_rank_override' => 'integer',
 
             'telegram_user_id' => 'integer',
 

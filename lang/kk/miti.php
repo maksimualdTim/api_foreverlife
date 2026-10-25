@@ -1,0 +1,28 @@
+<?php
+
+return [
+    'forbidden' => 'Бұл материал әзірге сіздің мәртебеңіз үшін қолжетімсіз.',
+    'videoUnavailable' => 'Бейне қолжетімсіз.',
+    'materialUnavailable' => 'Материал табылмады немесе қолжетімсіз.',
+    'categoryNotEmpty' => 'Алдымен санаттың мазмұнын жойыңыз немесе ауыстырыңыз.',
+    'translationKind' => 'Тек бір түрдегі материалдарды байланыстыруға болады.',
+    'translationSelf' => 'Материалды өзімен байланыстыруға болмайды.',
+    'translationSection' => 'Оқыту мен медиа бөлімдерін байланыстыруға болмайды.',
+    'translationCategory' => 'Бейне аудармалары бір санаттың аудармаларында болуы керек.',
+    'translationSameLanguage' => 'Нұсқалар әртүрлі тілде болуы керек.',
+    'translationAlreadyLinked' => 'Таңдалған нұсқа басқа топқа байланған. Алдымен оны ажыратыңыз.',
+    'translationExists' => 'Бұл тіл үшін нұсқа бар.',
+    'unlinkFirst' => 'Алдымен бейненің тілдік нұсқаларын ажыратыңыз.',
+    'firstStepVideo' => 'Қадам тіліндегі жарияланған бейнені таңдаңыз.',
+    'eventJoinUrlRequired' => 'Онлайн-іс-шара үшін қосылу сілтемесі қажет.',
+    'broadcastEmpty' => 'Мәтін немесе файл қосыңыз.',
+    'broadcastTooLong' => 'Мәтін :max таңбадан ұзын.',
+    'broadcastFileTooLarge' => 'Telegram 50 МБ-қа дейінгі файлдарды қабылдайды.',
+    'telegramInitDataInvalid' => 'Telegram арқылы кіруді растау мүмкін болмады. Қолданбаны қайта ашыңыз.',
+    'telegramInitDataExpired' => 'Telegram сеансы ескірді. Қолданбаны жауып, қайта ашыңыз.',
+    'telegramOtherAccountLinked' => 'Бұл аккаунтқа басқа Telegram байланған.',
+    'telegramImpersonation' => 'Басқа пайдаланушы ретінде кіргенде Telegram байланыстыруға болмайды.',
+    'botWelcome' => "Forever Life-қа қош келдіңіз!\n\nЖеке кабинетті тікелей Telegram-да ашыңыз: баланс, тапсырыстар, құрылым және MITI оқыту.",
+    'botOpenCabinet' => 'Кабинетті ашу',
+    'botMigration' => "MITI енді Forever Life жеке кабинетінде.\n\nОқытуды көру және жаңалықтарды алу үшін жаңа ботты ашыңыз: :link",
+];
