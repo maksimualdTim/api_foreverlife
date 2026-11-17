@@ -1,0 +1,128 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Tests\Feature;
+
+use App\Models\LegacyReportEntry;
+use App\Models\Order;
+use App\Models\RankReward;
+use App\Models\Region;
+use App\Models\User;
+use App\Services\Migration\LegacyReportImporter;
+use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Tests\TestCase;
+
+final class LegacyReportImportTest extends TestCase
+{
+    use LazilyRefreshDatabase;
+
+    private User $buyer;
+
+    private User $sponsor;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        foreach (['legacy_uz', 'legacy_kz'] as $name) {
+            config(["database.connections.$name" => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']]);
+            DB::purge($name);
+            $db = DB::connection($name);
+            $db->statement('CREATE TABLE bolimlarga (id INTEGER PRIMARY KEY, name TEXT)');
+            $db->statement('CREATE TABLE za (id INTEGER PRIMARY KEY, tavarlar TEXT, package_variant_name TEXT, viloyat INTEGER, tuman INTEGER, com TEXT, `add` TEXT, `sum` TEXT, user INTEGER, ak INTEGER, hi INTEGER, time INTEGER)');
+            $db->statement('CREATE TABLE order_package_variant_items (id INTEGER PRIMARY KEY, order_id INTEGER, product_name TEXT, product_code TEXT, qty INTEGER)');
+            $db->statement('CREATE TABLE sa (id INTEGER PRIMARY KEY, user TEXT, t TEXT, n TEXT, me TEXT, amount_usd TEXT, time INTEGER, is_traveled INTEGER, traveled_at TEXT)');
+            $db->statement('CREATE TABLE st (id INTEGER PRIMARY KEY, user INTEGER, ank INTEGER, `sum` TEXT, ak INTEGER, name TEXT, text TEXT, time INTEGER)');
+            $db->statement('CREATE TABLE summs (id INTEGER PRIMARY KEY, user INTEGER, `sum` REAL, odd_sum REAL, st INTEGER, ak INTEGER, description TEXT, time TEXT)');
+            $db->statement('CREATE TABLE forever_plus_orders (id INTEGER PRIMARY KEY, user_id INTEGER, status TEXT, volume_included INTEGER, payment_source TEXT, subtotal TEXT, service_fee_total TEXT, created_at INTEGER)');
+            $db->statement('CREATE TABLE forever_plus_volume_adjustments (id INTEGER PRIMARY KEY, user_id INTEGER, amount TEXT, reason TEXT, created_at INTEGER)');
+            $db->statement('CREATE TABLE service_fee_log (id INTEGER PRIMARY KEY, user_id INTEGER, fee_amount TEXT, created_at INTEGER)');
+            $db->table('bolimlarga')->insert([['id' => 1, 'name' => 'Start'], ['id' => 3, 'name' => 'Pro']]);
+        }
+        $this->buyer = User::factory()->create(['first_name' => 'Барно']);
+        $this->sponsor = User::factory()->create();
+        DB::table('legacy_user_mappings')->insert([
+            ['market' => 'UZ', 'legacy_user_id' => 10, 'legacy_key' => 1010, 'user_id' => $this->buyer->id],
+            ['market' => 'UZ', 'legacy_user_id' => 11, 'legacy_key' => 1011, 'user_id' => $this->sponsor->id],
+        ]);
+        $region = Region::factory()->create(['legacy_source' => 'legacy_uz', 'legacy_id' => 14]);
+
+        $uz = DB::connection('legacy_uz');
+        $uz->table('za')->insert([
+            ['id' => 1, 'tavarlar' => '3', 'package_variant_name' => 'Pro Cosmetic', 'viloyat' => 14, 'tuman' => 0, 'com' => '', 'add' => '', 'sum' => '400', 'user' => 10, 'ak' => 1, 'hi' => 1, 'time' => 1735700000],
+            ['id' => 2, 'tavarlar' => '3', 'package_variant_name' => '', 'viloyat' => 99, 'tuman' => 0, 'com' => '110100', 'add' => 'Фурката 3', 'sum' => '290', 'user' => 10, 'ak' => 0, 'hi' => 2, 'time' => 1738000000],
+            ['id' => 3, 'tavarlar' => '1', 'package_variant_name' => '', 'viloyat' => 14, 'tuman' => 0, 'com' => '', 'add' => '', 'sum' => '110', 'user' => 404, 'ak' => 1, 'hi' => 1, 'time' => 1738000000],
+            ['id' => 4, 'tavarlar' => '1', 'package_variant_name' => '', 'viloyat' => 14, 'tuman' => 0, 'com' => '', 'add' => '', 'sum' => '5', 'user' => 10, 'ak' => 1, 'hi' => 0, 'time' => 1738000000],
+        ]);
+        $uz->table('order_package_variant_items')->insert([['order_id' => 1, 'product_name' => 'AIRIA', 'product_code' => 'A1', 'qty' => 2], ['order_id' => 1, 'product_name' => 'Крем', 'product_code' => null, 'qty' => 1]]);
+        $uz->table('sa')->insert([
+            ['id' => 1, 'user' => '10', 't' => '3', 'n' => '1', 'me' => '1', 'amount_usd' => '500.00', 'time' => 1738000000, 'is_traveled' => 0, 'traveled_at' => null],
+            ['id' => 2, 'user' => '10', 't' => '3', 'n' => '1', 'me' => '2', 'amount_usd' => '700.00', 'time' => 1738000000, 'is_traveled' => 1, 'traveled_at' => '2025-02-01 10:00:00'],
+            ['id' => 3, 'user' => '11', 't' => '6', 'n' => '2', 'me' => '12000', 'amount_usd' => '700.00', 'time' => 1738000000, 'is_traveled' => 0, 'traveled_at' => null],
+            ['id' => 4, 'user' => '11', 't' => '3', 'n' => '4', 'me' => '125', 'amount_usd' => '125.00', 'time' => 1738000000, 'is_traveled' => 0, 'traveled_at' => null],
+        ]);
+        $uz->table('st')->insert(['id' => 7, 'user' => 11, 'ank' => 10, 'sum' => '40.00', 'ak' => 0, 'name' => 'Бонус предоставлен', 'text' => 'Барно получил 10% бонус', 'time' => 1735700000]);
+        $uz->table('summs')->insert([
+            ['id' => 1, 'user' => 11, 'sum' => 13.2, 'odd_sum' => 0, 'st' => 4, 'ak' => 1, 'description' => null, 'time' => '1738000000'],
+            ['id' => 2, 'user' => 10, 'sum' => 100, 'odd_sum' => 1210000, 'st' => 2, 'ak' => 1, 'description' => 'Payme', 'time' => '1738000000'],
+            ['id' => 3, 'user' => 10, 'sum' => 50, 'odd_sum' => 0, 'st' => 2, 'ak' => 1, 'description' => 'Перевод', 'time' => '1738000000'],
+        ]);
+        $uz->table('forever_plus_orders')->insert([
+            ['id' => 1, 'user_id' => 10, 'status' => 'delivered', 'volume_included' => 1, 'payment_source' => 'main', 'subtotal' => '30.00', 'service_fee_total' => '5.00', 'created_at' => 1738000000],
+            ['id' => 2, 'user_id' => 10, 'status' => 'cancelled', 'volume_included' => 1, 'payment_source' => 'main', 'subtotal' => '99.00', 'service_fee_total' => '0', 'created_at' => 1738000000],
+        ]);
+        $uz->table('forever_plus_volume_adjustments')->insert(['id' => 1, 'user_id' => 10, 'amount' => '12.50', 'reason' => 'manual', 'created_at' => 1738000000]);
+        $uz->table('service_fee_log')->insert(['id' => 1, 'user_id' => 0, 'fee_amount' => '80.00', 'created_at' => 1738000000]);
+        $this->region = $region;
+    }
+
+    private Region $region;
+
+    public function test_legacy_report_data_is_imported_once_and_kept_in_sync(): void
+    {
+        $report = app(LegacyReportImporter::class)->run();
+
+        $this->assertSame(['orders' => 2, 'rank_rewards' => 3, 'invite' => 1, 'step' => 1, 'card_topup' => 1, 'turnover' => 3, 'unmapped' => 1], array_intersect_key($report, array_flip(['orders', 'rank_rewards', 'invite', 'step', 'card_topup', 'turnover', 'unmapped'])));
+        $purchase = Order::where('legacy_id', 1)->with('items')->sole();
+        $this->assertSame(['package_purchase', 'delivered', 'UZ', '400.00', '0.00', 3, $this->region->id, 'office_pickup', null], [$purchase->type, $purchase->status, $purchase->legacy_market, $purchase->total, $purchase->pv, $purchase->product_count, $purchase->region_id, $purchase->delivery_method, $purchase->activity_period_id]);
+        $this->assertSame('2025-01-01 02:53:20', $purchase->created_at->utc()->format('Y-m-d H:i:s'));
+        $this->assertSame('Pro / Pro Cosmetic', $purchase->items->sole()->name);
+        $this->assertSame(3, $purchase->items->sole()->snapshot['legacy_package_id']);
+        $upgrade = Order::where('legacy_id', 2)->sole();
+        $this->assertSame(['package_upgrade', 'processing', null, 'delivery', 'Фурката 3', '110100'], [$upgrade->type, $upgrade->status, $upgrade->region_id, $upgrade->delivery_method, $upgrade->delivery_snapshot['address'], $upgrade->delivery_snapshot['postal_code']]);
+        $this->assertDatabaseCount('pv_events', 0);
+        $this->assertDatabaseCount('package_entitlements', 0);
+
+        $this->assertSame([['travel', 2, 1, '500.00', false], ['travel', 2, 2, '700.00', true], ['auto', 5, 1, '12000.00', false]],
+            RankReward::orderBy('legacy_id')->get()->map(fn (RankReward $reward): array => [$reward->type, $reward->rank, $reward->slot, $reward->amount, $reward->is_traveled])->all());
+        $this->assertSame('2025-02-01 05:00:00', RankReward::where('legacy_id', 2)->value('traveled_at')->utc()->format('Y-m-d H:i:s'));
+
+        $invite = LegacyReportEntry::where('kind', 'invite')->sole();
+        $this->assertSame([$this->sponsor->id, $this->buyer->id, '40.00', false], [$invite->user_id, $invite->counterparty_user_id, $invite->amount, $invite->is_paid]);
+        $this->assertSame('13.20', LegacyReportEntry::where('kind', 'step')->value('amount'));
+        $this->assertSame('100.00', LegacyReportEntry::where('kind', 'card_topup')->value('amount'));
+        $this->assertSame(['35.00', '12.50', '80.00'], LegacyReportEntry::where('kind', 'turnover')->orderBy('id')->pluck('amount')->all());
+
+        // Re-run: nothing duplicated, delivered status and trips are synced, a trip marked in the new panel stays marked.
+        DB::connection('legacy_uz')->table('za')->where('id', 2)->update(['ak' => 1]);
+        RankReward::where('legacy_id', 1)->update(['is_traveled' => true, 'traveled_at' => now()]);
+        DB::connection('legacy_uz')->table('sa')->where('id', 2)->update(['is_traveled' => 0]);
+        $again = app(LegacyReportImporter::class)->run();
+        $this->assertSame([0, 1, 0, 0], [$again['orders'], $again['orders_updated'], $again['rank_rewards'], $again['invite'] + $again['step'] + $again['turnover']]);
+        $this->assertSame('delivered', $upgrade->fresh()->status);
+        $this->assertTrue(RankReward::where('legacy_id', 1)->value('is_traveled'));
+        $this->assertTrue(RankReward::where('legacy_id', 2)->value('is_traveled'));
+        $this->assertDatabaseCount('orders', 2);
+        $this->assertDatabaseCount('legacy_report_entries', 6);
+    }
+
+    public function test_a_dry_run_saves_nothing(): void
+    {
+        $this->artisan('legacy:import-reports', ['--market' => 'UZ', '--dry-run' => true])->expectsOutputToContain('Dry run: nothing was saved.')->assertSuccessful();
+        $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('rank_rewards', 0);
+        $this->assertDatabaseCount('legacy_report_entries', 0);
+        $this->artisan('legacy:import-reports', ['--market' => 'XX'])->assertFailed();
+    }
+}

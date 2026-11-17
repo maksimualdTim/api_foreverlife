@@ -59,7 +59,7 @@ final class SalesReportService
     /** @return Collection<int, Order> */
     public function orders(CarbonImmutable $from, CarbonImmutable $to): Collection
     {
-        return Order::with('items')->where('created_at', '>=', $from)->where('created_at', '<', $to)->orderBy('created_at')->orderBy('id')->get();
+        return Order::with('items')->whereNull('legacy_id')->where('created_at', '>=', $from)->where('created_at', '<', $to)->orderBy('created_at')->orderBy('id')->get();
     }
 
     /** @param Collection<int, Order> $orders */

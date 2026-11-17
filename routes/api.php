@@ -20,6 +20,7 @@ use App\Http\Controllers\Admin\OrderController as AdminOrderController;
 use App\Http\Controllers\Admin\PackageController;
 use App\Http\Controllers\Admin\PaymentSettingsController;
 use App\Http\Controllers\Admin\ProductController;
+use App\Http\Controllers\Admin\ReportController;
 use App\Http\Controllers\Api\BunnyStreamWebhookController;
 use App\Http\Controllers\Api\CabinetController;
 use App\Http\Controllers\Api\CatalogController;
@@ -199,6 +200,16 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
         Route::patch('/orders/{order}', [AdminOrderController::class, 'update'])->name('orders.update');
 
         Route::get('/bonuses', [BonusController::class, 'index'])->name('bonuses.index');
+
+        Route::prefix('reports')->name('reports.')->group(function (): void {
+            Route::get('/statistics', [ReportController::class, 'statistics'])->name('statistics');
+            Route::get('/travelers', [ReportController::class, 'travelers'])->name('travelers');
+            Route::patch('/travelers/{reward}', [ReportController::class, 'markTrip'])->whereNumber('reward')->name('travelers.update');
+            Route::get('/ranks', [ReportController::class, 'ranks'])->name('ranks');
+            Route::get('/packages', [ReportController::class, 'packages'])->name('packages');
+            Route::get('/upgrades', [ReportController::class, 'upgrades'])->name('upgrades');
+            Route::get('/bonuses/{type}', [ReportController::class, 'bonuses'])->whereIn('type', ['invite', 'cashback', 'step'])->name('bonuses');
+        });
         Route::patch('/bonus-settings', [BonusController::class, 'update'])->name('bonuses.settings');
 
         Route::get('/settings/payments', [PaymentSettingsController::class, 'index'])->name('settings.payments');

@@ -9,6 +9,7 @@ use App\Models\ActivityPeriod;
 use App\Models\BonusSettlement;
 use App\Models\Order;
 use App\Models\OutboxEvent;
+use App\Models\User;
 use App\Services\Telegram\TelegramOrderNotifier;
 use App\Services\Telegram\TelegramTransferNotifier;
 use Illuminate\Support\Facades\DB;
@@ -67,6 +68,14 @@ final class OutboxService
             if ($event->type === 'recalculate') {
                 DB::transaction(function () use ($event): void {
                     $this->projections->reconcile(ActivityPeriod::findOrFail($event->payload['period_id']), [(int) $event->payload['user_id']]);
+                    $event->update(['processed_at' => now(), 'last_error' => null]);
+                });
+
+                return;
+            }
+            if ($event->type === 'rank_rewards') {
+                DB::transaction(function () use ($event): void {
+                    app(RankRewardService::class)->grant(User::findOrFail($event->payload['user_id']), (int) $event->payload['from'], (int) $event->payload['to']);
                     $event->update(['processed_at' => now(), 'last_error' => null]);
                 });
 
