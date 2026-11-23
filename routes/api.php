@@ -33,6 +33,7 @@ use App\Http\Controllers\Auth\LoginController;
 use App\Http\Controllers\Auth\PasswordResetController;
 use App\Http\Controllers\Auth\RegistrationController;
 use App\Http\Controllers\Auth\SponsorController;
+use App\Http\Controllers\Auth\TelegramLoginController;
 use App\Http\Controllers\Auth\TelegramMiniAppController;
 use App\Http\Controllers\Office\MitiController;
 use App\Http\Controllers\Office\NotificationController;
@@ -74,24 +75,35 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
     Route::post('/auth/telegram', [TelegramMiniAppController::class, 'authenticate'])->middleware('throttle:30,1')->name('auth.telegram');
 
     Route::middleware('guest')->group(function (): void {
-        Route::post('/login', [LoginController::class, 'store'])->middleware('throttle:auth-flows')->name('auth.login');
+        // Telegram Login: the only way to sign in. Accounts are matched by the phone Telegram verified.
+        Route::post('/auth/telegram-login', [TelegramLoginController::class, 'start'])->middleware('throttle:auth-flows')->name('auth.telegram-login');
+        Route::post('/auth/telegram-login/callback', [TelegramLoginController::class, 'callback'])->middleware('throttle:auth-flows')->name('auth.telegram-login.callback');
+        Route::get('/auth/telegram-login/registration', [TelegramLoginController::class, 'registration'])->name('auth.telegram-login.registration');
+        Route::post('/auth/telegram-login/registration', [TelegramLoginController::class, 'register'])->middleware('throttle:auth-flows')->name('auth.telegram-login.register');
+
+        // Several accounts on one phone (UZ and KZ): choose the market after signing in.
         Route::get('/login/branch', [LoginController::class, 'branch'])->name('auth.branch');
         Route::post('/login/branch', [LoginController::class, 'selectBranch'])->middleware('throttle:auth-flows')->name('auth.branch.select');
-
-        Route::get('/register', [RegistrationController::class, 'show'])->name('auth.register.show');
         Route::get('/register/sponsors', [SponsorController::class, 'index'])->name('auth.register.sponsors');
-        Route::post('/register', [RegistrationController::class, 'store'])->middleware('throttle:auth-flows')->name('auth.register');
-        Route::post('/register/verify', [RegistrationController::class, 'verify'])->middleware('throttle:auth-flows')->name('auth.register.verify');
-        Route::post('/register/resend', [RegistrationController::class, 'resend'])->middleware('throttle:auth-flows')->name('auth.register.resend');
-        Route::post('/register/edit', [RegistrationController::class, 'edit'])->name('auth.register.edit');
 
-        Route::get('/forgot-password', [PasswordResetController::class, 'show'])->name('auth.password.show');
-        Route::post('/forgot-password', [PasswordResetController::class, 'store'])->middleware('throttle:auth-flows')->name('auth.password.request');
-        Route::post('/forgot-password/branch', [PasswordResetController::class, 'selectBranch'])->middleware('throttle:auth-flows')->name('auth.password.branch');
-        Route::post('/forgot-password/verify', [PasswordResetController::class, 'verify'])->middleware('throttle:auth-flows')->name('auth.password.verify');
-        Route::post('/forgot-password/resend', [PasswordResetController::class, 'resend'])->middleware('throttle:auth-flows')->name('auth.password.resend');
-        Route::delete('/forgot-password', [PasswordResetController::class, 'destroy'])->name('auth.password.cancel');
-        Route::post('/reset-password', [PasswordResetController::class, 'update'])->middleware('throttle:auth-flows')->name('auth.password.reset');
+        // Switched off (auth.password_sign_in); kept for a future phone + code registration.
+        Route::middleware('password-sign-in')->group(function (): void {
+            Route::post('/login', [LoginController::class, 'store'])->middleware('throttle:auth-flows')->name('auth.login');
+
+            Route::get('/register', [RegistrationController::class, 'show'])->name('auth.register.show');
+            Route::post('/register', [RegistrationController::class, 'store'])->middleware('throttle:auth-flows')->name('auth.register');
+            Route::post('/register/verify', [RegistrationController::class, 'verify'])->middleware('throttle:auth-flows')->name('auth.register.verify');
+            Route::post('/register/resend', [RegistrationController::class, 'resend'])->middleware('throttle:auth-flows')->name('auth.register.resend');
+            Route::post('/register/edit', [RegistrationController::class, 'edit'])->name('auth.register.edit');
+
+            Route::get('/forgot-password', [PasswordResetController::class, 'show'])->name('auth.password.show');
+            Route::post('/forgot-password', [PasswordResetController::class, 'store'])->middleware('throttle:auth-flows')->name('auth.password.request');
+            Route::post('/forgot-password/branch', [PasswordResetController::class, 'selectBranch'])->middleware('throttle:auth-flows')->name('auth.password.branch');
+            Route::post('/forgot-password/verify', [PasswordResetController::class, 'verify'])->middleware('throttle:auth-flows')->name('auth.password.verify');
+            Route::post('/forgot-password/resend', [PasswordResetController::class, 'resend'])->middleware('throttle:auth-flows')->name('auth.password.resend');
+            Route::delete('/forgot-password', [PasswordResetController::class, 'destroy'])->name('auth.password.cancel');
+            Route::post('/reset-password', [PasswordResetController::class, 'update'])->middleware('throttle:auth-flows')->name('auth.password.reset');
+        });
     });
 
     Route::prefix('website')->name('website.')->group(function (): void {
@@ -116,7 +128,7 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
     Route::middleware(['auth', 'office-available'])->group(function (): void {
         Route::get('/auth/me', [AuthController::class, 'me'])->name('auth.me');
         Route::get('/profile', [AuthController::class, 'me'])->name('profile.show');
-        Route::patch('/profile/password', [SettingsController::class, 'updatePassword'])->middleware('throttle:5,1')->name('profile.password');
+        Route::patch('/profile/password', [SettingsController::class, 'updatePassword'])->middleware(['password-sign-in', 'throttle:5,1'])->name('profile.password');
 
         Route::get('/dashboard', [CabinetController::class, 'dashboard'])->name('office.dashboard');
         Route::get('/balance', [CabinetController::class, 'balance'])->name('office.balance');

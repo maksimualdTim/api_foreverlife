@@ -4,6 +4,7 @@ use App\Http\Middleware\ApiContext;
 use App\Http\Middleware\EnsureAdmin;
 use App\Http\Middleware\EnsureGuest;
 use App\Http\Middleware\EnsureOfficeIsAvailable;
+use App\Http\Middleware\EnsurePasswordSignIn;
 use App\Http\Middleware\FlowSession;
 use App\Http\Middleware\HorizonBasicAuth;
 use Illuminate\Contracts\Auth\Middleware\AuthenticatesRequests;
@@ -32,6 +33,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'admin' => EnsureAdmin::class,
             'office-available' => EnsureOfficeIsAvailable::class,
             'guest' => EnsureGuest::class,
+            'password-sign-in' => EnsurePasswordSignIn::class,
             'flow' => FlowSession::class,
             'api.context' => ApiContext::class,
             'horizon.basic' => HorizonBasicAuth::class,

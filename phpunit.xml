@@ -22,6 +22,7 @@
         <env name="APP_URL" value="http://localhost"/>
         <env name="ASSET_URL" value="http://localhost"/>
         <env name="APP_MAINTENANCE_DRIVER" value="file"/>
+        <env name="AUTH_PASSWORD_SIGN_IN" value="true"/>
         <env name="BCRYPT_ROUNDS" value="4"/>
         <env name="BROADCAST_CONNECTION" value="null"/>
         <env name="CACHE_STORE" value="array"/>
