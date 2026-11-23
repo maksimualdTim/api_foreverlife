@@ -10,6 +10,7 @@ use App\Http\Requests\Auth\LoginRequest;
 use App\Http\Responses\AuthenticatedResponse;
 use App\Models\User;
 use App\Services\Auth\LoginService;
+use App\Services\Auth\TelegramLoginService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -21,7 +22,8 @@ use Illuminate\Validation\ValidationException;
  */
 final class LoginController extends Controller
 {
-    private const PENDING_BRANCH_KEY = 'auth.pending_branch';
+    /** Also written by TelegramLoginController when a phone has accounts in several markets. */
+    public const PENDING_BRANCH_KEY = 'auth.pending_branch';
 
     private const PENDING_TTL_MINUTES = 5;
 
@@ -107,7 +109,7 @@ final class LoginController extends Controller
         return response()->json(['accounts' => $accounts]);
     }
 
-    public function selectBranch(Request $request, LoginService $loginService, AuthenticatedResponse $authenticated): JsonResponse
+    public function selectBranch(Request $request, LoginService $loginService, TelegramLoginService $telegramLogin, AuthenticatedResponse $authenticated): JsonResponse
     {
         $validated = $request->validate([
             'market' => ['required', 'string', 'max:8'],
@@ -136,13 +138,20 @@ final class LoginController extends Controller
             throw ValidationException::withMessages(['auth' => $attempt->result->value]);
         }
 
+        $user = $attempt->user;
+        $telegram = $pending['telegram'] ?? null;
+        if (is_array($telegram) && is_int($telegram['id'] ?? null)) {
+            // Signed in with Telegram Login: save the Telegram account on the chosen branch.
+            $user = $telegramLogin->attach($user, ['id' => $telegram['id'], 'username' => $telegram['username'] ?? null]);
+        }
+
         // Окончательная авторизация — меняем flow id ещё раз.
         $request->session()->regenerate();
 
-        return $authenticated->make($request, $attempt->user, (bool) $pending['remember']);
+        return $authenticated->make($request, $user, (bool) $pending['remember']);
     }
 
-    /** @return array{accounts: array<string, int>, remember: bool, expires_at: int}|null */
+    /** @return array{accounts: array<string, int>, remember: bool, expires_at: int, telegram?: array{id: int, username: ?string}}|null */
     private function pendingBranch(Request $request): ?array
     {
         $pending = $request->session()->get(self::PENDING_BRANCH_KEY);

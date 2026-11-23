@@ -121,6 +121,19 @@ return [
     |
     */
 
+    /*
+    |--------------------------------------------------------------------------
+    | Password Sign-in
+    |--------------------------------------------------------------------------
+    |
+    | Accounts sign in with Telegram Login. When enabled, the password sign-in,
+    | password recovery, password change and the phone + code registration
+    | endpoints are available again.
+    |
+    */
+
+    'password_sign_in' => (bool) env('AUTH_PASSWORD_SIGN_IN', false),
+
     'password_timeout' => env('AUTH_PASSWORD_TIMEOUT', 10800),
 
 ];

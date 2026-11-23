@@ -60,4 +60,9 @@ return [
     'telegramUnavailable' => 'Не удалось связаться с Telegram. Попробуйте позже.',
     'accountRecoveryUnavailable' => 'Не удалось восстановить этот аккаунт. Проверьте номер и ветку или обратитесь в поддержку.',
     'alreadyAuthenticated' => 'Вы уже вошли в аккаунт.',
+    'telegramLoginFailed' => 'Не удалось войти через Telegram. Попробуйте ещё раз.',
+    'telegramLoginUnavailable' => 'Вход через Telegram временно недоступен. Попробуйте позже.',
+    'telegramLoginExpired' => 'Время входа истекло. Войдите через Telegram ещё раз.',
+    'telegramLoginPhoneRequired' => 'Чтобы войти, разрешите Telegram передать номер телефона.',
+    'telegramLoginPhoneInvalid' => 'Номер телефона из Telegram не поддерживается.',
 ];

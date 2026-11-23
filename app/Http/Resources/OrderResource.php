@@ -21,6 +21,7 @@ final class OrderResource extends JsonResource
                 'exchange_rate', 'currency', 'pv', 'product_count', 'created_at',
                 'converted_at', 'delivered_at', 'delivery_method', 'delivery_snapshot',
             ]),
+            'is_legacy' => $this->resource->legacy_id !== null,
             'items' => $this->whenLoaded('items', fn () => $this->items->map(fn ($item): array => [
                 ...Arr::only($item->toArray(), ['id', 'type', 'name', 'sku', 'quantity', 'original_price', 'converted_price', 'line_total', 'pv']),
                 'image' => MediaUrl::absolute($item->image),

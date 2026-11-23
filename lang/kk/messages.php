@@ -60,4 +60,9 @@ return [
     'telegramUnavailable' => 'Telegram-мен байланысу мүмкін болмады. Кейінірек көріңіз.',
     'accountRecoveryUnavailable' => 'Бұл аккаунтты қалпына келтіру мүмкін болмады. Нөмір мен тармақты тексеріңіз немесе қолдау қызметіне хабарласыңыз.',
     'alreadyAuthenticated' => 'Сіз аккаунтқа кіріп қойғансыз.',
+    'telegramLoginFailed' => 'Telegram арқылы кіру мүмкін болмады. Қайталап көріңіз.',
+    'telegramLoginUnavailable' => 'Telegram арқылы кіру уақытша қолжетімсіз. Кейінірек көріңіз.',
+    'telegramLoginExpired' => 'Кіру уақыты аяқталды. Telegram арқылы қайта кіріңіз.',
+    'telegramLoginPhoneRequired' => 'Кіру үшін Telegram-ға телефон нөміріңізді беруге рұқсат етіңіз.',
+    'telegramLoginPhoneInvalid' => 'Telegram-дағы телефон нөміріне қолдау көрсетілмейді.',
 ];

@@ -58,7 +58,7 @@ final class ProjectionService
             ->selectRaw('user_id, SUM(amount) AS personal, COALESCE(SUM(amount) FILTER (WHERE NOT is_upgrade), 0) AS ordinary')
             ->groupBy('user_id')->get()->keyBy('user_id');
         $packages = OrderItem::join('orders', 'orders.id', '=', 'order_items.order_id')->whereIn('orders.user_id', $ids)
-            ->where('orders.wallet', 'regular_balance')->whereIn('order_items.type', ['package_purchase', 'package_upgrade'])
+            ->where('orders.wallet', 'regular_balance')->whereNull('orders.legacy_id')->whereIn('order_items.type', ['package_purchase', 'package_upgrade'])
             ->where('orders.created_at', '<', $period->ends_at)->whereRaw("(order_items.snapshot->>'expires_at')::timestamptz > ?", [$period->starts_at])
             ->whereNotExists(function ($query) use ($period): void {
                 $query->selectRaw('1')->from('package_entitlements as entitlement')->join('order_items as upgrade', 'upgrade.id', '=', 'entitlement.upgrade_item_id')
@@ -146,7 +146,10 @@ final class ProjectionService
             ->selectRaw("ancestor_id, COALESCE(SUM(with_upgrade) FILTER (WHERE side='left'),0) AS l, COALESCE(SUM(with_upgrade) FILTER (WHERE side='right'),0) AS r, COALESCE(SUM(without_upgrade) FILTER (WHERE side='left'),0) AS lw, COALESCE(SUM(without_upgrade) FILTER (WHERE side='right'),0) AS rw")
             ->get()->keyBy('ancestor_id');
         $invite = DB::table('pv_events as e')->join('users as u', 'u.id', '=', 'e.user_id')->where('e.activity_period_id', $period->id)
-            ->whereIn('u.sponsor_id', $ids)->where('u.first_qualifying_period_id', $period->id)->groupBy('u.sponsor_id')->selectRaw('u.sponsor_id, SUM(e.amount) AS pv')->pluck('pv', 'sponsor_id');
+            ->whereIn('u.sponsor_id', $ids)->where('u.first_qualifying_period_id', $period->id)
+            // A partner who bought a package in the legacy system already earned their sponsor the hamkor (invite) bonus.
+            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('orders as legacy')->whereColumn('legacy.user_id', 'u.id')->whereNotNull('legacy.legacy_id'))
+            ->groupBy('u.sponsor_id')->selectRaw('u.sponsor_id, SUM(e.amount) AS pv')->pluck('pv', 'sponsor_id');
         $updates = [];
         foreach (UserPeriodActivity::where('activity_period_id', $period->id)->whereIn('user_id', $ids)->get() as $activity) {
             $branch = $branches->get($activity->user_id);

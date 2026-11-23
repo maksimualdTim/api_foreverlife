@@ -43,6 +43,17 @@ return [
         'mini_app_url' => env('TELEGRAM_MINI_APP_URL'),
         /** How old Mini App initData may be when it signs someone in, in seconds. */
         'init_data_ttl' => (int) env('TELEGRAM_INIT_DATA_TTL', 86400),
+        /**
+         * Telegram Login (OpenID Connect). Client ID and secret come from
+         *
+         * @BotFather → bot → Login Widget; the redirect URI (the Next.js
+         * /login/telegram page) must be listed there under Allowed URLs.
+         */
+        'login' => [
+            'client_id' => env('TELEGRAM_LOGIN_CLIENT_ID'),
+            'client_secret' => env('TELEGRAM_LOGIN_CLIENT_SECRET'),
+            'redirect_uri' => env('TELEGRAM_LOGIN_REDIRECT_URI'),
+        ],
     ],
     'payme' => [
         'login' => env('PAYME_LOGIN', 'Paycom'),

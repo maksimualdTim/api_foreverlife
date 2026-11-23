@@ -8,6 +8,7 @@ use App\Enums\PartnerRank;
 use App\Models\User;
 use App\Models\UserRankHistory;
 use App\Repositories\TreeRepository;
+use App\Services\OutboxService;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Facades\DB;
 
@@ -227,9 +228,14 @@ class StatusService
                     $rank = max($rank, $rule['rank']);
                 }
             }
-            if ($rank > (int) ($user->current_rank ?? -1)) {
+            $previousRank = (int) ($user->current_rank ?? -1);
+            if ($rank > $previousRank) {
                 $user->forceFill(['current_rank' => $rank])->save();
                 UserRankHistory::create(['user_id' => $id, 'rank' => $rank, 'awarded_at' => now()]);
+                if ($rank >= 2) {
+                    // Travel and car bonuses are granted in the background, in this transaction's outbox.
+                    app(OutboxService::class)->record('rank-rewards:'.$id.':'.$rank, 'rank_rewards', ['user_id' => $id, 'from' => $previousRank, 'to' => $rank]);
+                }
                 if ($user->sponsor_id !== null) {
                     $queue[] = $user->sponsor_id;
                 }

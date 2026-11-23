@@ -60,4 +60,9 @@ Kod 15 daqiqa amal qiladi. Uni Forever Life saytiga kiriting. Kodni hech kimga b
     'telegramUnavailable' => 'Telegram bilan bog‘lanib bo‘lmadi. Keyinroq urinib ko‘ring.',
     'accountRecoveryUnavailable' => 'Bu hisobni tiklab bo‘lmadi. Raqam va tarmoqni tekshiring yoki qo‘llab-quvvatlash xizmatiga murojaat qiling.',
     'alreadyAuthenticated' => 'Siz allaqachon hisobingizga kirgansiz.',
+    'telegramLoginFailed' => 'Telegram orqali kirib bo‘lmadi. Qaytadan urinib ko‘ring.',
+    'telegramLoginUnavailable' => 'Telegram orqali kirish vaqtincha mavjud emas. Keyinroq urinib ko‘ring.',
+    'telegramLoginExpired' => 'Kirish vaqti tugadi. Telegram orqali qaytadan kiring.',
+    'telegramLoginPhoneRequired' => 'Kirish uchun Telegram’ga telefon raqamingizni yuborishga ruxsat bering.',
+    'telegramLoginPhoneInvalid' => 'Telegram’dagi telefon raqami qo‘llab-quvvatlanmaydi.',
 ];
