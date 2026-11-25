@@ -145,8 +145,15 @@ final class ProjectionService
         $branches = VolumeContribution::where('activity_period_id', $period->id)->whereIn('ancestor_id', $ids)->groupBy('ancestor_id')
             ->selectRaw("ancestor_id, COALESCE(SUM(with_upgrade) FILTER (WHERE side='left'),0) AS l, COALESCE(SUM(with_upgrade) FILTER (WHERE side='right'),0) AS r, COALESCE(SUM(without_upgrade) FILTER (WHERE side='left'),0) AS lw, COALESCE(SUM(without_upgrade) FILTER (WHERE side='right'),0) AS rw")
             ->get()->keyBy('ancestor_id');
-        $invite = DB::table('pv_events as e')->join('users as u', 'u.id', '=', 'e.user_id')->where('e.activity_period_id', $period->id)
-            ->whereIn('u.sponsor_id', $ids)->where('u.first_qualifying_period_id', $period->id)
+        /*
+         * The invite (hamkor) bonus is earned only when the referral's very first order is a Pro (B) or Elite (C)
+         * package purchase; the sponsor earns their rate on that package's PV. A referral whose first order was
+         * anything else (e.g. program A products) never earns their sponsor the invite bonus.
+         */
+        $invite = DB::table('pv_events as e')->join('order_items as item', 'item.id', '=', 'e.order_item_id')->join('users as u', 'u.id', '=', 'e.user_id')
+            ->where('e.activity_period_id', $period->id)->whereIn('u.sponsor_id', $ids)
+            ->where('item.type', 'package_purchase')->whereRaw("item.snapshot->>'program' IN ('B', 'C')")
+            ->whereRaw('item.order_id = (SELECT MIN(first_order.id) FROM orders AS first_order WHERE first_order.user_id = u.id)')
             // A partner who bought a package in the legacy system already earned their sponsor the hamkor (invite) bonus.
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('orders as legacy')->whereColumn('legacy.user_id', 'u.id')->whereNotNull('legacy.legacy_id'))
             ->groupBy('u.sponsor_id')->selectRaw('u.sponsor_id, SUM(e.amount) AS pv')->pluck('pv', 'sponsor_id');

@@ -30,11 +30,13 @@ trait CommerceFixtures
         return ['idempotency_key' => (string) Str::uuid(), 'wallet' => 'regular_balance', 'delivery_method' => 'office_pickup', 'region_id' => ($region ?? Region::factory()->create())->id];
     }
 
-    private function pv(User $user, string $amount, bool $upgrade = false): PvEvent
+    /** @param 'B'|'C'|null $package Records the PV as a Pro (B) or Elite (C) package purchase instead of a product purchase. */
+    private function pv(User $user, string $amount, bool $upgrade = false, ?string $package = null): PvEvent
     {
         $period = app(ActivityPeriodService::class)->at();
         $order = Order::factory()->create(['user_id' => $user->id, 'activity_period_id' => $period->id, 'pv' => $amount]);
-        $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount, 'type' => $upgrade ? 'package_upgrade' : 'product_purchase']);
+        $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount, 'type' => $upgrade ? 'package_upgrade' : ($package === null ? 'product_purchase' : 'package_purchase'),
+            ...($package === null ? [] : ['snapshot' => ['program' => $package, 'expires_at' => now()->addYear()->toIso8601String()]])]);
 
         return PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'is_upgrade' => $upgrade, 'occurred_at' => now()]);
     }

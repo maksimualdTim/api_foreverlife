@@ -81,31 +81,33 @@ final class CommerceRulesTest extends TestCase
         $this->assertSame('890.00', $user->fresh()->gift_balance);
     }
 
-    public function test_invite_uses_real_sponsor_first_regular_period_and_ignores_gift_orders(): void
+    public function test_invite_is_paid_only_when_the_referrals_first_order_is_a_pro_or_elite_package(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
         $sponsor = User::factory()->create();
-        $child = User::factory()->create(['sponsor_id' => $sponsor->id, 'gift_balance' => '100', 'balance' => '100']);
-        $product = $this->product();
-        app(CartService::class)->add($child, ['type' => 'product_purchase', 'product_id' => $product->id]);
-        app(OrderService::class)->checkout($child, [...$this->checkoutData(), 'wallet' => 'gift_balance']);
-        $this->pv($sponsor, '25');
+        $productFirst = User::factory()->create(['sponsor_id' => $sponsor->id]);
+        $packageFirst = User::factory()->create(['sponsor_id' => $sponsor->id]);
+        $giftFirst = User::factory()->create(['sponsor_id' => $sponsor->id, 'gift_balance' => '100']);
         $period = app(ActivityPeriodService::class)->at();
-        app(ProjectionService::class)->reconcile($period, [$child->id]);
-        $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'invite' => '0']);
+
+        $this->pv($packageFirst, '250', package: 'B');
+        app(ProjectionService::class)->reconcile($period, [$packageFirst->id]);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $period->id, 'is_active' => false, 'invite' => '0']);
+
+        $this->pv($sponsor, '25');
+        $this->pv($productFirst, '25');
+        $this->pv($productFirst, '500', package: 'C');
+        app(CartService::class)->add($giftFirst, ['type' => 'product_purchase', 'product_id' => $this->product()->id]);
+        app(OrderService::class)->checkout($giftFirst, [...$this->checkoutData(), 'wallet' => 'gift_balance']);
+        $this->pv($giftFirst, '250', package: 'B');
+        app(ProjectionService::class)->reconcile($period, [$sponsor->id, $packageFirst->id, $productFirst->id, $giftFirst->id]);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $period->id, 'is_active' => true, 'invite' => '20.00']);
+
         $this->travelTo(CarbonImmutable::parse('2026-11-14', 'Asia/Tashkent'));
         $this->pv($sponsor, '25');
-        $this->pv($child, '15');
-        $this->pv($child, '10');
-        $period = app(ActivityPeriodService::class)->at();
-        app(ProjectionService::class)->reconcile($period, [$child->id]);
-        $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $period->id, 'invite' => '2.00']);
-        $this->assertSame($period->id, $child->fresh()->first_qualifying_period_id);
-        $this->travelTo(CarbonImmutable::parse('2026-12-14', 'Asia/Tashkent'));
-        $this->pv($sponsor, '25');
-        $this->pv($child, '250');
+        $this->pv($packageFirst, '500', package: 'C');
         $next = app(ActivityPeriodService::class)->at();
-        app(ProjectionService::class)->reconcile($next, [$child->id]);
+        app(ProjectionService::class)->reconcile($next, [$sponsor->id, $packageFirst->id]);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $next->id, 'invite' => '0']);
         $this->assertSame('0.00', $sponsor->fresh()->balance);
     }

@@ -108,7 +108,7 @@ final class CommerceConcurrencyTest extends TestCase
         BinaryTreeNode::create(['user_id' => $root->id]);
         BinaryTreeNode::create(['user_id' => $leaf->id, 'parent_user_id' => $root->id, 'position' => 'left']);
         $this->pv($root, '25');
-        $this->pv($leaf, '25');
+        $this->pv($leaf, '25', package: 'B');
         $period = app(ActivityPeriodService::class)->at();
         $this->parallel(array_fill(0, 2, ['action' => 'projection', 'user' => $leaf->id, 'period' => $period->id]));
         $this->assertDatabaseCount('volume_contributions', 1);

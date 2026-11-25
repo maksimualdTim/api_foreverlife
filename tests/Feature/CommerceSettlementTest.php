@@ -88,8 +88,8 @@ final class CommerceSettlementTest extends TestCase
             OrderItem::factory()->create(['order_id' => $order->id, 'type' => 'package_purchase', 'snapshot' => ['program' => $program, 'expires_at' => '2027-06-08T00:00:00+05:00']]);
         }
         $this->pv($root, '25');
-        $this->pv($left, '250');
-        $this->pv($right, '250');
+        $this->pv($left, '250', package: 'B');
+        $this->pv($right, '250', package: 'B');
         $period = app(ActivityPeriodService::class)->at();
         $this->travelTo(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
         config(['services.telegram.bot_token' => 'test', 'services.telegram.transfers_chat_id' => '-123']);

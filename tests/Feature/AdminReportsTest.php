@@ -49,11 +49,13 @@ final class AdminReportsTest extends TestCase
         return CarbonImmutable::parse($time, 'Asia/Tashkent')->utc();
     }
 
-    private function pv(User $user, string $amount): void
+    /** @param 'B'|'C'|null $package Records the PV as a Pro (B) or Elite (C) package purchase. */
+    private function pv(User $user, string $amount, ?string $package = null): void
     {
         $period = app(ActivityPeriodService::class)->at();
         $order = Order::factory()->create(['user_id' => $user->id, 'activity_period_id' => $period->id]);
-        $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount]);
+        $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount,
+            ...($package === null ? [] : ['type' => 'package_purchase', 'snapshot' => ['program' => $package, 'expires_at' => now()->addYear()->toIso8601String()]])]);
         PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount]);
     }
 
@@ -77,12 +79,12 @@ final class AdminReportsTest extends TestCase
         $newcomer = User::factory()->create(['sponsor_id' => $sponsor->id]);
         $this->legacyOrder($returning);
         $this->pv($sponsor, '25');
-        $this->pv($returning, '100');
+        $this->pv($returning, '100', 'B');
         $period = app(ActivityPeriodService::class)->at();
         app(ProjectionService::class)->reconcile($period, [$returning->id]);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $period->id, 'invite' => '0']);
 
-        $this->pv($newcomer, '50');
+        $this->pv($newcomer, '50', 'B');
         app(ProjectionService::class)->reconcile($period, [$newcomer->id]);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $period->id, 'invite' => '4.00']);
     }
