@@ -151,4 +151,39 @@ final class MlmPropagationTest extends TestCase
         $this->assertSame('600.00', $leaf->fresh()->balance);
         $this->assertSame('0.00', $root->fresh()->balance);
     }
+
+    public function test_step_bonus_pays_twelve_percent_only_when_the_paid_branch_child_is_on_program_b_or_c(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
+        $program = function (User $user, string $program): void {
+            $order = Order::factory()->create(['user_id' => $user->id]);
+            OrderItem::factory()->create(['order_id' => $order->id, 'type' => 'package_purchase', 'snapshot' => ['program' => $program, 'expires_at' => '2027-06-08T00:00:00+05:00']]);
+        };
+        [$root, $left, $leftLeft, $leftRight, $right, $rightLeft, $rightRight] = User::factory()->count(7)->create()->all();
+        BinaryTreeNode::create(['user_id' => $root->id]);
+        BinaryTreeNode::create(['user_id' => $left->id, 'parent_user_id' => $root->id, 'position' => 'left']);
+        BinaryTreeNode::create(['user_id' => $leftLeft->id, 'parent_user_id' => $left->id, 'position' => 'left']);
+        BinaryTreeNode::create(['user_id' => $leftRight->id, 'parent_user_id' => $left->id, 'position' => 'right']);
+        BinaryTreeNode::create(['user_id' => $right->id, 'parent_user_id' => $root->id, 'position' => 'right']);
+        BinaryTreeNode::create(['user_id' => $rightLeft->id, 'parent_user_id' => $right->id, 'position' => 'left']);
+        BinaryTreeNode::create(['user_id' => $rightRight->id, 'parent_user_id' => $right->id, 'position' => 'right']);
+        $program($root, 'B');
+        $program($left, 'B');
+        $program($right, 'C');
+        $program($rightLeft, 'C');
+        $this->pv($root, '25');
+        $this->pv($left, '25');
+        $this->pv($leftLeft, '1000');
+        $this->pv($leftRight, '50');
+        $this->pv($right, '25');
+        $this->pv($rightLeft, '300');
+        $this->pv($rightRight, '100');
+        $period = app(ActivityPeriodService::class)->at();
+
+        app(ProjectionService::class)->reconcile($period, [$root->id, $left->id, $leftLeft->id, $leftRight->id, $right->id, $rightLeft->id, $rightRight->id]);
+
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'right_pv' => '425', 'binary' => '51.00']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $left->id, 'right_pv' => '50', 'binary' => '4.00']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $right->id, 'right_pv' => '100', 'binary' => '8.00']);
+    }
 }
