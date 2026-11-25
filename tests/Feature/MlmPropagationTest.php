@@ -152,7 +152,7 @@ final class MlmPropagationTest extends TestCase
         $this->assertSame('0.00', $root->fresh()->balance);
     }
 
-    public function test_step_bonus_pays_twelve_percent_only_when_the_paid_branch_child_is_on_program_b_or_c(): void
+    public function test_step_bonus_pays_twelve_percent_for_programs_b_and_c_regardless_of_child_programs(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
         $program = function (User $user, string $program): void {
@@ -183,7 +183,7 @@ final class MlmPropagationTest extends TestCase
         app(ProjectionService::class)->reconcile($period, [$root->id, $left->id, $leftLeft->id, $leftRight->id, $right->id, $rightLeft->id, $rightRight->id]);
 
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'right_pv' => '425', 'binary' => '51.00']);
-        $this->assertDatabaseHas('user_period_activities', ['user_id' => $left->id, 'right_pv' => '50', 'binary' => '4.00']);
-        $this->assertDatabaseHas('user_period_activities', ['user_id' => $right->id, 'right_pv' => '100', 'binary' => '8.00']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $left->id, 'right_pv' => '50', 'binary' => '6.00']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $right->id, 'right_pv' => '100', 'binary' => '12.00']);
     }
 }

@@ -150,23 +150,15 @@ final class ProjectionService
             // A partner who bought a package in the legacy system already earned their sponsor the hamkor (invite) bonus.
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('orders as legacy')->whereColumn('legacy.user_id', 'u.id')->whereNotNull('legacy.legacy_id'))
             ->groupBy('u.sponsor_id')->selectRaw('u.sponsor_id, SUM(e.amount) AS pv')->pluck('pv', 'sponsor_id');
-        $children = DB::table('binary_tree_nodes')->whereIn('parent_user_id', $ids)->get(['user_id', 'parent_user_id', 'position']);
-        $childPrograms = UserPeriodActivity::where('activity_period_id', $period->id)->whereIn('user_id', $children->pluck('user_id')->all())->pluck('program', 'user_id');
-        $childProgramBySide = [];
-        foreach ($children as $child) {
-            $childProgramBySide[$child->parent_user_id][$child->position] = $childPrograms->get($child->user_id, 'A');
-        }
         $updates = [];
         foreach (UserPeriodActivity::where('activity_period_id', $period->id)->whereIn('user_id', $ids)->get() as $activity) {
             $branch = $branches->get($activity->user_id);
             $left = (string) ($branch?->l ?? '0');
             $right = (string) ($branch?->r ?? '0');
-            $matchedSide = BigDecimal::of($left)->isLessThan($right) ? 'left' : 'right';
-            $matched = $matchedSide === 'left' ? $left : $right;
+            $matched = BigDecimal::of($left)->isLessThan($right) ? $left : $right;
             $rate = match ($activity->program) {
-                'B' => '10', 'C' => '12', default => '8'
+                'B', 'C' => '12', default => '8'
             };
-            $binaryRate = $this->binaryRate($activity->program, $childProgramBySide[$activity->user_id][$matchedSide] ?? 'A');
             $cashbackRate = '0';
             foreach ($period->cashback_tiers as $tier) {
                 if (BigDecimal::of($activity->personal_pv)->isGreaterThanOrEqualTo($tier['minimum'])) {
@@ -176,7 +168,7 @@ final class ProjectionService
             $values = ['left_pv' => $left, 'right_pv' => $right, 'left_pv_without_upgrade' => (string) ($branch?->lw ?? '0'), 'right_pv_without_upgrade' => (string) ($branch?->rw ?? '0'),
                 'cashback' => $activity->is_active ? $this->percentage($activity->personal_pv, $cashbackRate) : '0.00',
                 'invite' => $activity->is_active ? $this->percentage((string) $invite->get($activity->user_id, '0'), $rate) : '0.00',
-                'binary' => $activity->is_active ? $this->percentage($matched, $binaryRate) : '0.00', 'recalculated_at' => now()];
+                'binary' => $activity->is_active ? $this->percentage($matched, $rate) : '0.00', 'recalculated_at' => now()];
             $updates[] = ['user_id' => $activity->user_id, 'activity_period_id' => $period->id, ...$values];
             if ($period->starts_at->lessThanOrEqualTo(now()) && $period->ends_at->greaterThan(now())) {
                 $expected = (string) BigDecimal::of($values['cashback'])->plus($values['invite'])->plus($values['binary']);
@@ -186,15 +178,6 @@ final class ProjectionService
         if ($updates !== []) {
             UserPeriodActivity::upsert($updates, ['user_id', 'activity_period_id'], ['left_pv', 'right_pv', 'left_pv_without_upgrade', 'right_pv_without_upgrade', 'cashback', 'invite', 'binary', 'recalculated_at']);
         }
-    }
-
-    /**
-     * Step (binary) bonus: B and C partners earn 12% only when the direct child heading the paid (weaker)
-     * branch is itself on program B or C; otherwise every partner earns the program A rate of 8%.
-     */
-    private function binaryRate(string $program, string $paidBranchChildProgram): string
-    {
-        return in_array($program, ['B', 'C'], true) && in_array($paidBranchChildProgram, ['B', 'C'], true) ? '12' : '8';
     }
 
     private function percentage(string $pv, string $rate): string

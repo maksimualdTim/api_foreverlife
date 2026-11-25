@@ -72,8 +72,8 @@ final class CommerceSettlementTest extends TestCase
     }
 
     #[TestWith(['A', '60.00'])]
-    #[TestWith(['B', '70.00'])]
-    #[TestWith(['C', '80.00'])]
+    #[TestWith(['B', '90.00'])]
+    #[TestWith(['C', '90.00'])]
     public function test_real_sponsorship_and_tree_use_effective_program_rates_and_regular_destination(string $program, string $regular): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-09-14', 'Asia/Tashkent'));
