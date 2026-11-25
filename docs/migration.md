@@ -34,3 +34,12 @@ php -d memory_limit=512M artisan legacy:import
 
 Импорт транзакций
 php artisan legacy:import-transactions
+
+Импорт регионов
+legacy:import-geography
+
+Импорт miti
+miti:import-legacy
+
+Импорт отчетов
+legacy:import-reports
