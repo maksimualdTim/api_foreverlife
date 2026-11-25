@@ -6,6 +6,8 @@ namespace App\Models;
 
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -80,6 +82,27 @@ class User extends Authenticatable
             str_starts_with($phone, '7') => 'KZ',
             default => $this->market,
         };
+    }
+
+    /**
+     * SQL-аналог shoppingMarket(): страна по номеру телефона,
+     * иначе по полю market.
+     *
+     * @param  Builder<User>  $query
+     */
+    #[Scope]
+    protected function whereShoppingMarket(Builder $query, string $market): void
+    {
+        $query->whereRaw(
+            <<<'SQL'
+            CASE
+                WHEN REGEXP_REPLACE(COALESCE(phone, ''), '\D', '', 'g') LIKE '998%' THEN 'UZ'
+                WHEN REGEXP_REPLACE(COALESCE(phone, ''), '\D', '', 'g') LIKE '7%' THEN 'KZ'
+                ELSE market
+            END = ?
+            SQL,
+            [$market],
+        );
     }
 
     public function isPartner(): bool

@@ -20,6 +20,7 @@ return [
     'sponsorUnavailable' => 'Tanlangan homiy mavjud emas.',
     'positiveAmount' => 'Summa 0 dan katta bo‘lishi kerak.',
     'selfTransfer' => 'O‘zingizga mablag‘ yuborib bo‘lmaydi.',
+    'crossCountryTransfer' => 'O‘tkazmalar faqat bir mamlakat raqamlari o‘rtasida mumkin.',
     'recipientNotFound' => 'Qabul qiluvchi topilmadi.',
     'invalidRequest' => 'Amaliyot identifikatori noto‘g‘ri.',
     'insufficientFunds' => 'Mablag‘ yetarli emas.',

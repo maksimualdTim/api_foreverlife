@@ -44,6 +44,9 @@ final class TransferController extends Controller
                 '!=',
                 $actor->id,
             )
+            ->whereShoppingMarket(
+                $actor->shoppingMarket(),
+            )
             ->where(
                 function ($query) use (
                     $q,

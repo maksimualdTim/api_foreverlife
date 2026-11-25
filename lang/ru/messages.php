@@ -20,6 +20,7 @@ return [
     'sponsorUnavailable' => 'Выбранный спонсор недоступен.',
     'positiveAmount' => 'Сумма должна быть больше 0.',
     'selfTransfer' => 'Нельзя отправить средства самому себе.',
+    'crossCountryTransfer' => 'Переводы возможны только между номерами одной страны.',
     'recipientNotFound' => 'Получатель не найден.',
     'invalidRequest' => 'Некорректный идентификатор операции.',
     'insufficientFunds' => 'Недостаточно средств.',

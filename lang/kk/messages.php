@@ -20,6 +20,7 @@ return [
     'sponsorUnavailable' => 'Таңдалған демеуші қолжетімсіз.',
     'positiveAmount' => 'Сома 0-ден үлкен болуы тиіс.',
     'selfTransfer' => 'Өзіңізге қаражат жіберуге болмайды.',
+    'crossCountryTransfer' => 'Аударымдар тек бір елдің нөмірлері арасында мүмкін.',
     'recipientNotFound' => 'Алушы табылмады.',
     'invalidRequest' => 'Операция идентификаторы қате.',
     'insufficientFunds' => 'Қаражат жеткіліксіз.',

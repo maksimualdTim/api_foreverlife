@@ -107,6 +107,42 @@ class TransferServiceTest extends TestCase
         Queue::assertNothingPushed();
     }
 
+    #[TestWith(['+998901234567', '+77011234567'])]
+    #[TestWith(['+77011234567', '+998901234567'])]
+    public function test_rejects_transfer_between_uz_and_kz_phones(string $senderPhone, string $receiverPhone): void
+    {
+        Queue::fake();
+        $sender = $this->partner('10.00');
+        $receiver = $this->partner('0.00');
+        $sender->update(['phone' => $senderPhone]);
+        $receiver->update(['phone' => $receiverPhone]);
+        try {
+            app(TransferService::class)->transfer($sender, $receiver->id, '1.00', (string) Str::uuid());
+            $this->fail('Cross-country transfer was accepted.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('recipient_id', $e->errors());
+        }
+        $this->assertSame('10.00', $sender->fresh()->balance);
+        $this->assertSame('0.00', $receiver->fresh()->balance);
+        $this->assertDatabaseCount('ledger_transactions', 0);
+        Queue::assertNothingPushed();
+    }
+
+    public function test_recipient_search_only_returns_same_country_phones(): void
+    {
+        $sender = $this->partner('10.00', 'UZ');
+        $sender->update(['first_name' => 'Sender', 'phone' => '+998901111111']);
+        $uz = $this->partner('0.00', 'KZ');
+        $uz->update(['first_name' => 'Searchable', 'phone' => '+998902222222']);
+        $kz = $this->partner('0.00', 'UZ');
+        $kz->update(['first_name' => 'Searchable', 'phone' => '+77013333333']);
+
+        $ids = $this->actingAs($sender)->getJson('/api/v1/balance/recipients?q=Searchable')
+            ->assertOk()->json('data.*.id');
+
+        $this->assertSame([$uz->id], $ids);
+    }
+
     public function test_staff_cannot_initiate_transfers(): void
     {
         $staff = User::factory()->create(['role' => 'manager']);

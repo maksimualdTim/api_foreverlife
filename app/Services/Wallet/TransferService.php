@@ -167,6 +167,19 @@ final class TransferService
                         sender: false,
                     );
 
+                    /*
+                     * Переводы только между номерами
+                     * одной страны (UZ ↔ UZ, KZ ↔ KZ).
+                     */
+                    if (
+                        $sender->shoppingMarket()
+                        !== $receiver->shoppingMarket()
+                    ) {
+                        throw ValidationException::withMessages([
+                            'recipient_id' => __('messages.crossCountryTransfer'),
+                        ]);
+                    }
+
                     $senderBalance =
                         BigDecimal::of(
                             (string)
