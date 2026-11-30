@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Services\Wallet;
 
+use App\Jobs\SendNotificationToTelegram;
 use App\Jobs\SendTransferTelegramNotification;
 use App\Models\LedgerAccount;
 use App\Models\Notification;
@@ -46,7 +47,8 @@ class TransferServiceTest extends TestCase
         $this->assertDatabaseHas('notifications', ['user_id' => $receiver->id, 'type' => 'funds_received']);
         Queue::assertPushed(SendTransferTelegramNotification::class, fn ($job): bool => $job->transactionId === $transaction->id && $job->afterCommit === true);
         Queue::assertPushed(SendTransferTelegramNotification::class, 1);
-        Queue::assertCount(1);
+        Queue::assertPushed(SendNotificationToTelegram::class, 1);
+        Queue::assertCount(2);
     }
 
     #[TestWith(['amount'])]

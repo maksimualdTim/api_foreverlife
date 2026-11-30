@@ -42,9 +42,10 @@ class TransferConcurrencyTest extends TestCase
         $service->transfer($sender->fresh(), $receiver->id, '10.00', $uuid);
         $this->assertDatabaseCount('jobs', 0);
         DB::commit();
-        $this->assertDatabaseCount('jobs', 1);
+        // The group transfer message and the recipient's personal bot message.
+        $this->assertDatabaseCount('jobs', 2);
         $service->transfer($sender->fresh(), $receiver->id, '10.00', $uuid);
-        $this->assertDatabaseCount('jobs', 1);
+        $this->assertDatabaseCount('jobs', 2);
         $this->assertDatabaseCount('ledger_transactions', 1);
     }
 
