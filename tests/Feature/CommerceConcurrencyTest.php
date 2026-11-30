@@ -115,7 +115,7 @@ final class CommerceConcurrencyTest extends TestCase
         $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '25']);
         $this->travelTo(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
 
-        $this->parallel(array_fill(0, 2, ['action' => 'settlement', 'period' => $period->id]));
+        $this->parallel(array_fill(0, 2, ['action' => 'settlement', 'run_at' => now()->toISOString()]));
 
         $this->assertDatabaseCount('bonus_settlements', 1);
         $this->assertDatabaseCount('bonus_payouts', 3);

@@ -89,7 +89,7 @@ final class CartService
         if ($entitlement->program !== 'B' || $entitlement->upgrade_item_id !== null || $entitlement->expires_at->lessThanOrEqualTo($purchasedAt)
             || $entitlement->package_variant_id !== $rule->source_variant_id || $rule->sourceVariant->package->program !== 'B'
             || $rule->targetVariant->package->program !== 'C' || ! $rule->targetVariant->is_active || ! $rule->targetVariant->package->is_active
-            || $this->periods->expiration($entitlement->startPeriod, $rule->targetVariant->package->activity_periods)->lessThanOrEqualTo($purchasedAt)) {
+            || $this->periods->programExpiration($entitlement->created_at, $rule->targetVariant->package->activity_periods)->lessThanOrEqualTo($purchasedAt)) {
             $this->invalid('upgrade_rule_id', 'upgradeInvalid');
         }
 
@@ -165,7 +165,7 @@ final class CartService
                         $composition = $rule->products->mapWithKeys(fn ($product): array => [$product->id => (int) $product->pivot->quantity])->all();
                         $snapshot = ['source' => $entitlement->configuration, 'source_price' => $source->prices[$user->shoppingMarket()], 'source_variant_id' => $rule->source_variant_id,
                             'pricing_rule' => 'current_catalog', 'rule_id' => $rule->id, 'entitlement_id' => $entitlement->id,
-                            'original_start' => $entitlement->startPeriod->starts_at->toISOString(), 'previous_expiration' => $entitlement->expires_at->toISOString()];
+                            'original_start' => $entitlement->created_at->toISOString(), 'previous_expiration' => $entitlement->expires_at->toISOString()];
                     } else {
                         $variant = $item->variant;
                         if ($variant === null || ! $variant->is_active || ! $variant->package->is_active) {
@@ -186,11 +186,11 @@ final class CartService
                     $sku = 'PACKAGE-'.$package->id;
                     $imagePath = $variant->image_path ?? $package->image_path;
                     $image = $imagePath === null ? null : Storage::disk('public')->url($imagePath);
-                    $start = $entitlement?->startPeriod ?? $period ?? $this->periods->at();
+                    $start = $entitlement?->created_at ?? $purchasedAt ?? CarbonImmutable::now();
                     $snapshot = [...$snapshot, 'package_id' => $package->id, 'name' => $package->name, 'description' => $package->description,
                         'variant_id' => $variant->id, 'variant' => $variant->name, 'program' => $package->program, 'pv' => $package->pv,
                         'target_price' => $package->prices[$user->shoppingMarket()], 'activity_periods' => $package->activity_periods,
-                        'expires_at' => $this->periods->expiration($start, $package->activity_periods)->toISOString()];
+                        'expires_at' => $this->periods->programExpiration($start, $package->activity_periods)->toISOString()];
                 }
                 $contents = [];
                 foreach ($composition as $productId => $quantity) {

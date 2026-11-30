@@ -88,7 +88,7 @@ final class OutboxService
                 if ($event->type === 'settlement_started') {
                     $this->telegram->send("🔒 <b>Начисление бонусов запущено</b>\nВремя: ".$run->started_at->setTimezone(ActivityPeriodService::TIMEZONE)->format('d.m.Y H:i')." (Tashkent)\nСайт переведён в режим обслуживания.", ['parse_mode' => 'HTML'], retry: false);
                 } elseif ($event->type === 'settlement_completed') {
-                    if ($run->completed_at === null || $run->period->status !== 'settled') {
+                    if ($run->completed_at === null) {
                         throw new RuntimeException('Settlement is not complete.');
                     }
                     if (OutboxEvent::where('event_key', 'settlement:'.$run->id.':started')->whereNull('processed_at')->exists()) {

@@ -7,11 +7,10 @@ namespace Tests\Feature;
 use App\Models\BinaryTreeNode;
 use App\Models\BonusPayout;
 use App\Models\BonusSettlement;
-use App\Models\Order;
-use App\Models\OrderItem;
 use App\Models\OutboxEvent;
 use App\Models\PaymentSetting;
 use App\Models\User;
+use App\Models\UserProgram;
 use App\Services\ActivityPeriodService;
 use App\Services\BonusSettlementService;
 use App\Services\OfficeMaintenanceService;
@@ -55,8 +54,8 @@ final class CommerceSettlementTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(['https://api.telegram.org/bottest/sendMessage' => Http::response(['ok' => true])]);
 
-        $run = app(BonusSettlementService::class)->settle($period);
-        app(BonusSettlementService::class)->settle($period);
+        $run = app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
         app(ProjectionService::class)->reconcile($period, [$user->id]);
 
         $this->assertSame($expected, $user->fresh()->gift_balance);
@@ -84,8 +83,7 @@ final class CommerceSettlementTest extends TestCase
         BinaryTreeNode::create(['user_id' => $left->id, 'parent_user_id' => $root->id, 'position' => 'left']);
         BinaryTreeNode::create(['user_id' => $right->id, 'parent_user_id' => $root->id, 'position' => 'right']);
         if ($program !== 'A') {
-            $order = Order::factory()->create(['user_id' => $root->id]);
-            OrderItem::factory()->create(['order_id' => $order->id, 'type' => 'package_purchase', 'snapshot' => ['program' => $program, 'expires_at' => '2027-06-08T00:00:00+05:00']]);
+            UserProgram::factory()->create(['user_id' => $root->id, 'program' => $program, 'activated_at' => now(), 'expires_at' => '2027-06-08T00:00:00+05:00']);
         }
         $this->pv($root, '25');
         $this->pv($left, '250', package: 'B');
@@ -96,8 +94,8 @@ final class CommerceSettlementTest extends TestCase
         Http::preventStrayRequests();
         Http::fake(['https://api.telegram.org/bottest/sendMessage' => Http::response(['ok' => true])]);
 
-        $run = app(BonusSettlementService::class)->settle($period);
-        app(BonusSettlementService::class)->settle($period);
+        $run = app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
 
         $this->assertSame($regular, $root->fresh()->balance);
         $this->assertSame('7.50', $root->fresh()->gift_balance);
@@ -134,7 +132,7 @@ final class CommerceSettlementTest extends TestCase
             }
         });
         try {
-            app(BonusSettlementService::class)->settle($period);
+            app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
             $this->fail('Settlement should have stopped.');
         } catch (RuntimeException $e) {
             $this->assertSame('Interrupted batch', $e->getMessage());
@@ -146,7 +144,7 @@ final class CommerceSettlementTest extends TestCase
         $this->travel(24)->minutes();
         $this->travel(54)->seconds();
 
-        $run = app(BonusSettlementService::class)->settle($period);
+        $run = app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
 
         $this->assertSame('15.00', $run->totals['total']);
         $this->assertSame('7.50', $second->fresh()->gift_balance);
@@ -170,7 +168,7 @@ final class CommerceSettlementTest extends TestCase
         Http::fake(['https://api.telegram.org/bottest/sendMessage' => function () use (&$healthy) {
             return Http::response(['ok' => $healthy], $healthy ? 200 : 400);
         }]);
-        app(BonusSettlementService::class)->settle($period);
+        app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
         $this->assertSame('7.50', $user->fresh()->gift_balance);
         $this->assertSame('settled', $period->fresh()->status);
         $this->assertTrue(app(OfficeMaintenanceService::class)->isEnabled());
@@ -184,14 +182,17 @@ final class CommerceSettlementTest extends TestCase
         $this->assertDatabaseCount('bonus_payouts', 1);
     }
 
-    public function test_open_period_cannot_start_settlement_and_incomplete_run_cannot_be_unlocked(): void
+    public function test_future_or_unscheduled_runs_cannot_start_and_incomplete_run_cannot_be_unlocked(): void
     {
+        $this->travelTo(CarbonImmutable::parse('2026-10-14 10:00', 'Asia/Tashkent'));
         $period = app(ActivityPeriodService::class)->at();
-        try {
-            app(BonusSettlementService::class)->settle($period);
-            $this->fail('An open period settled.');
-        } catch (ValidationException) {
-            $this->assertFalse(app(OfficeMaintenanceService::class)->isEnabled());
+        foreach (['2026-10-16', '2026-10-15'] as $date) {
+            try {
+                app(BonusSettlementService::class)->settle(CarbonImmutable::parse($date, 'Asia/Tashkent'));
+                $this->fail('A future or unscheduled run settled.');
+            } catch (ValidationException) {
+                $this->assertFalse(app(OfficeMaintenanceService::class)->isEnabled());
+            }
         }
         $run = BonusSettlement::factory()->create(['activity_period_id' => $period->id]);
         app(OfficeMaintenanceService::class)->enable();
@@ -200,6 +201,50 @@ final class CommerceSettlementTest extends TestCase
         $run->update(['completed_at' => now()]);
         $this->patchJson('/api/v1/admin/settings/maintenance', ['enabled' => false, 'message' => 'Ready'])->assertOk();
         $this->assertFalse(app(OfficeMaintenanceService::class)->isEnabled());
+    }
+
+    #[TestWith(['2026-10-01 00:00', '2026-10-01 00:00'])]
+    #[TestWith(['2026-10-07 23:59', '2026-10-01 00:00'])]
+    #[TestWith(['2026-10-08 00:00', '2026-10-08 00:00'])]
+    #[TestWith(['2026-10-15 23:59', '2026-10-08 00:00'])]
+    #[TestWith(['2026-10-16 08:00', '2026-10-16 00:00'])]
+    #[TestWith(['2026-10-31 23:59', '2026-10-24 00:00'])]
+    public function test_accrual_runs_fall_on_the_first_eighth_sixteenth_and_twenty_fourth(string $now, string $expected): void
+    {
+        $runAt = app(BonusSettlementService::class)->scheduledRunAt(CarbonImmutable::parse($now, 'Asia/Tashkent'));
+
+        $this->assertSame($expected, $runAt->setTimezone('Asia/Tashkent')->format('Y-m-d H:i'));
+    }
+
+    public function test_gift_counts_only_pv_bought_while_a_program_was_active_and_only_on_the_eighth(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-09-10', 'Asia/Tashkent'));
+        $user = User::factory()->create();
+        // 20 PV alone does not activate the A-program; reaching 25 PV does, and from then on PV counts.
+        $this->pv($user, '20');
+        $this->travel(1)->day();
+        $this->pv($user, '5');
+        $this->travel(1)->day();
+        $this->pv($user, '150');
+        $this->assertDatabaseHas('user_programs', ['user_id' => $user->id, 'program' => 'A']);
+        // After the A-program ends (one month later) new PV counts only once the threshold is reached again.
+        $this->travelTo(CarbonImmutable::parse('2026-10-12', 'Asia/Tashkent'));
+        $this->pv($user, '10');
+        config(['services.telegram.bot_token' => 'test', 'services.telegram.transfers_chat_id' => '-123']);
+        Http::preventStrayRequests();
+        Http::fake(['https://api.telegram.org/bottest/sendMessage' => Http::response(['ok' => true])]);
+        $this->travelTo(CarbonImmutable::parse('2026-10-01', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(now());
+        $this->assertSame('0.00', $user->fresh()->gift_balance);
+
+        $this->travelTo(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(now());
+        // 5 + 150 PV at the 40% tier; the 20 PV bought before activation is excluded.
+        $this->assertSame('62.00', $user->fresh()->gift_balance);
+
+        $this->travelTo(CarbonImmutable::parse('2026-11-08', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(now());
+        $this->assertSame('62.00', $user->fresh()->gift_balance);
     }
 
     public function test_maintenance_failure_prevents_projection_payouts_and_telegram_messages(): void
@@ -216,7 +261,7 @@ final class CommerceSettlementTest extends TestCase
             }
         });
         try {
-            app(BonusSettlementService::class)->settle($period);
+            app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
             $this->fail('Payouts started without maintenance.');
         } catch (RuntimeException $e) {
             $this->assertSame('Maintenance storage unavailable', $e->getMessage());
@@ -242,7 +287,7 @@ final class CommerceSettlementTest extends TestCase
         config(['services.telegram.bot_token' => 'test', 'services.telegram.transfers_chat_id' => '-123']);
         Http::preventStrayRequests();
         Http::fake(['https://api.telegram.org/bottest/sendMessage' => Http::response(['ok' => true])]);
-        app(BonusSettlementService::class)->settle($period);
+        app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
         $this->assertSame('60.00', $user->fresh()->gift_balance);
         $this->assertDatabaseHas('bonus_payouts', ['user_id' => $user->id, 'amount' => '60.00']);
         Http::assertSentCount(2);

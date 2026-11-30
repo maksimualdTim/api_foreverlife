@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Models\BonusAccrual;
 use App\Models\District;
 use App\Models\Order;
 use App\Models\Package;
@@ -12,9 +13,12 @@ use App\Models\PackageUpgradeRule;
 use App\Models\PackageVariant;
 use App\Models\Region;
 use App\Models\User;
+use App\Models\UserProgram;
 use App\Services\ActivityPeriodService;
+use App\Services\BonusSettlementService;
 use App\Services\CartService;
 use App\Services\OrderService;
+use App\Services\ProgramService;
 use App\Services\ProjectionService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -40,9 +44,9 @@ final class CommerceRulesTest extends TestCase
         $this->assertSame($end.' 00:00:00', $period->ends_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i:s'));
     }
 
-    #[TestWith(['B', 8, '2027-06-08 00:00'])]
-    #[TestWith(['C', 15, '2028-01-08 00:00'])]
-    public function test_late_period_package_purchase_uses_calendar_periods_and_expires_exactly(string $program, int $duration, string $expiration): void
+    #[TestWith(['B', 8, '2027-07-07 23:59'])]
+    #[TestWith(['C', 15, '2028-02-07 23:59'])]
+    public function test_package_program_runs_its_months_from_the_purchase_date_and_expires_exactly(string $program, int $duration, string $expiration): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-07 23:59:59', 'Asia/Tashkent'));
         $user = User::factory()->create(['balance' => '1000']);
@@ -53,14 +57,36 @@ final class CommerceRulesTest extends TestCase
         app(OrderService::class)->checkout($user, $this->checkoutData());
         $entitlement = PackageEntitlement::sole();
         $this->assertSame($expiration, $entitlement->expires_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i'));
+        $activation = UserProgram::where('user_id', $user->id)->sole();
+        $this->assertSame([$program, '2026-11-07 23:59:59', $expiration], [$activation->program, $activation->activated_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i:s'),
+            $activation->expires_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i')]);
         $this->travelTo($entitlement->expires_at->subSecond());
         $period = app(ActivityPeriodService::class)->at();
         app(ProjectionService::class)->reconcile($period, [$user->id]);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $user->id, 'activity_period_id' => $period->id, 'is_active' => true, 'program' => $program, 'personal_pv' => '0']);
-        $this->travelTo($entitlement->expires_at);
+        $this->assertNull(app(ProgramService::class)->activeProgram($user->id, $entitlement->expires_at));
+        $this->travelTo($entitlement->expires_at->addDay());
         $next = app(ActivityPeriodService::class)->at();
         app(ProjectionService::class)->reconcile($next, [$user->id]);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $user->id, 'activity_period_id' => $next->id, 'is_active' => false, 'program' => 'A']);
+    }
+
+    public function test_a_program_activates_on_the_purchase_reaching_twenty_five_pv_and_runs_one_month(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-11-17 14:30', 'Asia/Tashkent'));
+        $user = User::factory()->create(['balance' => '1000']);
+        app(CartService::class)->add($user, ['type' => 'product_purchase', 'product_id' => $this->product(pv: 10)->id]);
+        app(OrderService::class)->checkout($user, $this->checkoutData());
+        $this->assertDatabaseCount('user_programs', 0);
+
+        app(CartService::class)->add($user, ['type' => 'product_purchase', 'product_id' => $this->product(pv: 15)->id]);
+        app(OrderService::class)->checkout($user, $this->checkoutData());
+
+        $program = UserProgram::where('user_id', $user->id)->sole();
+        $this->assertSame(['A', '2026-11-17 14:30', '2026-12-17 14:30'], [$program->program,
+            $program->activated_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i'), $program->expires_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i')]);
+        $this->assertNotNull(app(ProgramService::class)->activeProgram($user->id, CarbonImmutable::parse('2026-12-17 14:29', 'Asia/Tashkent')));
+        $this->assertNull(app(ProgramService::class)->activeProgram($user->id, CarbonImmutable::parse('2026-12-17 14:30', 'Asia/Tashkent')));
     }
 
     public function test_gift_package_creates_no_entitlement_pv_or_first_qualifying_period(): void
@@ -81,7 +107,7 @@ final class CommerceRulesTest extends TestCase
         $this->assertSame('890.00', $user->fresh()->gift_balance);
     }
 
-    public function test_invite_is_paid_only_when_the_referrals_first_order_is_a_pro_or_elite_package(): void
+    public function test_invite_is_paid_once_on_the_referrals_first_package_while_the_sponsor_is_active(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
         $sponsor = User::factory()->create();
@@ -90,26 +116,39 @@ final class CommerceRulesTest extends TestCase
         $giftFirst = User::factory()->create(['sponsor_id' => $sponsor->id, 'gift_balance' => '100']);
         $period = app(ActivityPeriodService::class)->at();
 
+        // The sponsor has no active program yet, so this first package earns nothing, now or later.
         $this->pv($packageFirst, '250', package: 'B');
         app(ProjectionService::class)->reconcile($period, [$packageFirst->id]);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $period->id, 'is_active' => false, 'invite' => '0']);
 
+        $this->travel(1)->minute();
         $this->pv($sponsor, '25');
+        // A-program products and gift-balance orders do not trigger the invite bonus; the later first package does.
         $this->pv($productFirst, '25');
         $this->pv($productFirst, '500', package: 'C');
         app(CartService::class)->add($giftFirst, ['type' => 'product_purchase', 'product_id' => $this->product()->id]);
         app(OrderService::class)->checkout($giftFirst, [...$this->checkoutData(), 'wallet' => 'gift_balance']);
         $this->pv($giftFirst, '250', package: 'B');
+        // Only the first package counts.
+        $this->pv($giftFirst, '250', package: 'B');
         app(ProjectionService::class)->reconcile($period, [$sponsor->id, $packageFirst->id, $productFirst->id, $giftFirst->id]);
-        $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $period->id, 'is_active' => true, 'invite' => '20.00']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $period->id, 'is_active' => true, 'invite' => '60.00']);
+
+        $this->travelTo(CarbonImmutable::parse('2026-10-16', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-16', 'Asia/Tashkent'));
+        $this->assertSame('60.00', $sponsor->fresh()->balance);
+        $this->assertSame(2, BonusAccrual::where('type', 'invite')->count());
 
         $this->travelTo(CarbonImmutable::parse('2026-11-14', 'Asia/Tashkent'));
         $this->pv($sponsor, '25');
         $this->pv($packageFirst, '500', package: 'C');
+        app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-10-24', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-11-08', 'Asia/Tashkent'));
         $next = app(ActivityPeriodService::class)->at();
         app(ProjectionService::class)->reconcile($next, [$sponsor->id, $packageFirst->id]);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $next->id, 'invite' => '0']);
-        $this->assertSame('0.00', $sponsor->fresh()->balance);
+        $this->assertSame(2, BonusAccrual::where('type', 'invite')->count());
+        $this->assertSame('60.00', $sponsor->fresh()->balance);
     }
 
     public function test_delivery_rejects_foreign_country_or_unrelated_district_and_snapshots_valid_address(): void

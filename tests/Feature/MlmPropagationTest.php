@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\BinaryTreeNode;
+use App\Models\BonusSettlement;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\Package;
@@ -16,11 +17,14 @@ use App\Models\ProductRegion;
 use App\Models\PvEvent;
 use App\Models\Region;
 use App\Models\User;
+use App\Models\UserProgram;
 use App\Services\ActivityPeriodService;
 use App\Services\BonusSettlementService;
 use App\Services\CartService;
 use App\Services\OrderService;
+use App\Services\ProgramService;
 use App\Services\ProjectionService;
+use App\Services\StepVolumeService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -37,10 +41,14 @@ final class MlmPropagationTest extends TestCase
         $period = app(ActivityPeriodService::class)->at();
         $order = Order::factory()->create(['user_id' => $user->id, 'activity_period_id' => $period->id]);
         $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount, 'type' => $upgrade ? 'package_upgrade' : 'product_purchase']);
-        PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'is_upgrade' => $upgrade]);
+        $event = PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'is_upgrade' => $upgrade, 'occurred_at' => now()]);
+        DB::transaction(function () use ($user, $event): void {
+            app(ProgramService::class)->activateProgramA($user, now());
+            app(StepVolumeService::class)->credit([$event]);
+        });
     }
 
-    public function test_inactive_intermediates_do_not_block_pv_and_root_activation_uses_prior_branch_volume(): void
+    public function test_step_volume_reaches_only_active_receivers_and_is_paid_cumulatively_on_each_accrual_date(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
         $root = User::factory()->create();
@@ -57,31 +65,50 @@ final class MlmPropagationTest extends TestCase
 
         app(ProjectionService::class)->reconcile($period, [$leaf->id, $right->id]);
 
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '250', 'right_volume_with_upgrade' => '300', 'left_volume_without_upgrade' => '250']);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $middle->id, 'right_volume_with_upgrade' => '250']);
+        // Rank volume still grows, but the inactive root and middle receive no step volume.
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '250', 'right_volume_with_upgrade' => '300', 'step_left_volume' => '0', 'step_right_volume' => '0']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $middle->id, 'right_volume_with_upgrade' => '250', 'step_right_volume' => '0']);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => false, 'left_pv' => '250', 'right_pv' => '300', 'binary' => '0']);
+
+        $this->travel(1)->hour();
         $this->pv($root, '25');
-        app(ProjectionService::class)->reconcile($period, [$root->id]);
-        app(ProjectionService::class)->reconcile($period, [$leaf->id, $root->id]);
-        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => true, 'binary' => '20.00', 'left_pv' => '250']);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '250']);
+        $this->travel(1)->hour();
+        $this->pv($leaf, '100');
+        $this->pv($right, '100');
+        app(ProjectionService::class)->reconcile($period, [$leaf->id, $right->id, $root->id]);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'step_left_volume' => '100', 'step_right_volume' => '100', 'step_paid_volume' => '0']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $middle->id, 'step_right_volume' => '0']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => true, 'binary' => '8.00']);
         $this->assertSame('0.00', $root->fresh()->balance);
-        $this->assertSame('0.00', $root->fresh()->gift_balance);
-        $this->travelTo(CarbonImmutable::parse('2026-11-08', 'Asia/Tashkent'));
+
         config(['services.telegram.bot_token' => 'test', 'services.telegram.transfers_chat_id' => '-123']);
         Http::preventStrayRequests();
         Http::fake(['https://api.telegram.org/bottest/sendMessage' => Http::response(['ok' => true])]);
-        app(BonusSettlementService::class)->settle($period);
-        $this->assertSame('20.00', $root->fresh()->balance);
-        $this->assertSame('0.00', $middle->fresh()->balance);
-        $this->assertSame('7.50', $root->fresh()->gift_balance);
-        $next = app(ActivityPeriodService::class)->at();
-        $this->pv($root, '25');
-        app(ProjectionService::class)->reconcile($next, [$root->id]);
-        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'activity_period_id' => $next->id, 'left_pv' => '0', 'right_pv' => '0', 'binary' => '0']);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '250', 'right_volume_with_upgrade' => '300']);
-        Http::assertSentCount(2);
+        $this->travelTo(CarbonImmutable::parse('2026-10-16', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(now());
+        $this->assertSame('8.00', $root->fresh()->balance);
+        $this->assertSame('0.00', $root->fresh()->gift_balance);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'step_paid_volume' => '100']);
 
+        // The stronger leg's unmatched volume is kept; only the newly matched volume is paid.
+        $this->travel(1)->hour();
+        $this->pv($leaf, '50');
+        $this->pv($right, '80');
+        $this->travelTo(CarbonImmutable::parse('2026-10-24', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(now());
+        $this->assertSame('12.00', $root->fresh()->balance);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'step_left_volume' => '150', 'step_right_volume' => '180', 'step_paid_volume' => '150']);
+        $this->assertSame('0.00', $middle->fresh()->balance);
+
+        // The gift bonus is accrued only on the 8th, for the previous 8th-to-8th window.
+        $this->assertSame('0.00', $root->fresh()->gift_balance);
+        $this->travelTo(CarbonImmutable::parse('2026-11-08', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(now());
+        $this->assertSame('12.00', $root->fresh()->balance);
+        $this->assertSame('7.50', $root->fresh()->gift_balance);
+        $this->assertSame('settled', $period->fresh()->status);
+        $this->assertSame(3, BonusSettlement::whereNotNull('completed_at')->count());
+        Http::assertSentCount(6);
     }
 
     public function test_activation_reconciles_all_twenty_five_pv_once_and_upgrade_only_changes_with_upgrade_stream(): void
@@ -157,7 +184,8 @@ final class MlmPropagationTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
         $program = function (User $user, string $program): void {
             $order = Order::factory()->create(['user_id' => $user->id]);
-            OrderItem::factory()->create(['order_id' => $order->id, 'type' => 'package_purchase', 'snapshot' => ['program' => $program, 'expires_at' => '2027-06-08T00:00:00+05:00']]);
+            $item = OrderItem::factory()->create(['order_id' => $order->id, 'type' => 'package_purchase', 'snapshot' => ['program' => $program, 'expires_at' => '2027-06-08T00:00:00+05:00']]);
+            UserProgram::factory()->create(['user_id' => $user->id, 'program' => $program, 'activated_at' => now(), 'expires_at' => '2027-06-08T00:00:00+05:00', 'order_item_id' => $item->id]);
         };
         [$root, $left, $leftLeft, $leftRight, $right, $rightLeft, $rightRight] = User::factory()->count(7)->create()->all();
         BinaryTreeNode::create(['user_id' => $root->id]);

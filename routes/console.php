@@ -4,7 +4,8 @@ use Illuminate\Foundation\Inspiring;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
 
-Schedule::command('bonuses:settle-period')->monthlyOn(8, '00:00')->timezone('Asia/Tashkent')->withoutOverlapping()->onOneServer();
+// Step and invite bonuses on the 1st, 8th, 16th and 24th; the gift bonus is added on the 8th.
+Schedule::command('bonuses:settle')->cron('0 0 1,8,16,24 * *')->timezone('Asia/Tashkent')->withoutOverlapping()->onOneServer();
 Schedule::command('reports:sales daily')->dailyAt('00:00')->timezone('Asia/Tashkent')->withoutOverlapping()->onOneServer();
 Schedule::command('reports:sales monthly')->monthlyOn(1, '00:05')->timezone('Asia/Tashkent')->withoutOverlapping()->onOneServer();
 Schedule::command('outbox:process')->everyMinute()->withoutOverlapping()->onOneServer();

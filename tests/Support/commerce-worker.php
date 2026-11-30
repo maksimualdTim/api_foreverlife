@@ -48,7 +48,7 @@ try {
 
             return $input['user'];
         })(),
-        'settlement' => app(BonusSettlementService::class)->settle(ActivityPeriod::findOrFail($input['period']))?->id,
+        'settlement' => app(BonusSettlementService::class)->settle(CarbonImmutable::parse($input['run_at']))?->id,
     };
     echo json_encode(['status' => 'posted', 'id' => $id], JSON_THROW_ON_ERROR);
 } catch (ValidationException $e) {

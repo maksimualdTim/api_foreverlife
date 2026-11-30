@@ -14,6 +14,7 @@ use App\Models\Product;
 use App\Models\ProductRegion;
 use App\Models\Region;
 use App\Models\User;
+use App\Models\UserProgram;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -194,7 +195,10 @@ final class StorefrontCommerceTest extends TestCase
         $this->assertSame('270.00', $order->total);
         $this->assertSame('250.00', $order->pv);
         $this->assertSame($start, $entitlement->fresh()->start_period_id);
-        $this->assertSame('2028-02-08 00:00', $entitlement->fresh()->expires_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i'));
+        // The upgraded program keeps the original purchase date and runs the target's 15 months from it.
+        $this->assertSame('2028-02-14 00:00', $entitlement->fresh()->expires_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i'));
+        $upgraded = UserProgram::where('user_id', $user->id)->where('program', 'C')->sole();
+        $this->assertSame(['2027-02-08 12:00', '2028-02-14 00:00'], [$upgraded->activated_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i'), $upgraded->expires_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i')]);
         $this->assertDatabaseHas('product_regions', ['product_id' => $product->id, 'stock' => 9]);
         $this->assertDatabaseHas('product_regions', ['product_id' => $additional->id, 'stock' => 9]);
         $this->postJson('/api/v1/ru/cart', ['type' => 'package_upgrade', 'upgrade_rule_id' => $rule->id, 'entitlement_id' => $entitlement->id])->assertUnprocessable();

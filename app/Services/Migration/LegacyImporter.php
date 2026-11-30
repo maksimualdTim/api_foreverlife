@@ -1185,6 +1185,11 @@ final class LegacyImporter
                 // New independent paid-out sides. Requires the accompanying migration.
                 'left_paid_volume_without_upgrade' => (string) $node['legacy']['paid_left_without_upgrade'],
                 'right_paid_volume_without_upgrade' => (string) $node['legacy']['paid_right_without_upgrade'],
+                // Step bonus counters start from the legacy non-upgrade volume and the matched volume already paid.
+                'step_left_volume' => (string) $node['left_without_upgrade_volume'],
+                'step_right_volume' => (string) $node['right_without_upgrade_volume'],
+                'step_paid_volume' => (string) BigDecimal::min($node['left_without_upgrade_volume'], $node['right_without_upgrade_volume'],
+                    BigDecimal::max($node['legacy']['paid_left_without_upgrade'], $node['legacy']['paid_right_without_upgrade'])),
                 'updated_at' => CarbonImmutable::now(),
             ];
         }

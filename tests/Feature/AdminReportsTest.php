@@ -14,9 +14,11 @@ use App\Models\Package;
 use App\Models\PvEvent;
 use App\Models\RankReward;
 use App\Models\User;
+use App\Models\UserProgram;
 use App\Models\UserRankHistory;
 use App\Services\ActivityPeriodService;
 use App\Services\OutboxService;
+use App\Services\ProgramService;
 use App\Services\ProjectionService;
 use App\Services\RankRewardService;
 use App\Services\Tree\StatusService;
@@ -56,7 +58,11 @@ final class AdminReportsTest extends TestCase
         $order = Order::factory()->create(['user_id' => $user->id, 'activity_period_id' => $period->id]);
         $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount,
             ...($package === null ? [] : ['type' => 'package_purchase', 'snapshot' => ['program' => $package, 'expires_at' => now()->addYear()->toIso8601String()]])]);
-        PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount]);
+        PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'occurred_at' => now()]);
+        if ($package !== null) {
+            UserProgram::factory()->create(['user_id' => $user->id, 'program' => $package, 'activated_at' => now(), 'expires_at' => now()->addYear(), 'order_item_id' => $item->id]);
+        }
+        app(ProgramService::class)->activateProgramA($user, now());
     }
 
     public function test_reports_are_for_administrators_only(): void

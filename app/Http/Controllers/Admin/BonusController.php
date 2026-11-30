@@ -24,9 +24,9 @@ final class BonusController extends Controller
         $periodId = $data['period_id'] ?? ActivityPeriod::orderByDesc('starts_at')->value('id');
 
         return response()->json(['periods' => ActivityPeriod::orderByDesc('starts_at')->paginate(24)->withPath('/office/admin/bonuses')->withQueryString(), 'periodId' => $periodId,
-            'totals' => BonusPayout::where('activity_period_id', $periodId)->selectRaw('type, SUM(amount) AS amount, COUNT(*) AS recipients')->groupBy('type')->get(),
+            'totals' => BonusPayout::where('activity_period_id', $periodId)->selectRaw('type, SUM(amount) AS amount, COUNT(DISTINCT user_id) AS recipients')->groupBy('type')->get(),
             'activityCounts' => UserPeriodActivity::where('activity_period_id', $periodId)->selectRaw('is_active, COUNT(*) AS count')->groupBy('is_active')->get(),
-            'settlement' => BonusSettlement::where('activity_period_id', $periodId)->first(),
+            'settlement' => BonusSettlement::where('activity_period_id', $periodId)->orderByDesc('run_at')->first(),
             'pendingEvents' => OutboxEvent::whereNull('processed_at')->orderBy('id')->paginate(20, pageName: 'events_page')->withPath('/office/admin/bonuses')->withQueryString(),
             'settings' => DB::table('bonus_settings')->orderByDesc('id')->first()]);
     }

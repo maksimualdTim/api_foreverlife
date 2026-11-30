@@ -11,7 +11,10 @@ use App\Models\ProductRegion;
 use App\Models\PvEvent;
 use App\Models\Region;
 use App\Models\User;
+use App\Models\UserProgram;
 use App\Services\ActivityPeriodService;
+use App\Services\ProgramService;
+use App\Services\StepVolumeService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -38,6 +41,16 @@ trait CommerceFixtures
         $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount, 'type' => $upgrade ? 'package_upgrade' : ($package === null ? 'product_purchase' : 'package_purchase'),
             ...($package === null ? [] : ['snapshot' => ['program' => $package, 'expires_at' => now()->addYear()->toIso8601String()]])]);
 
-        return PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'is_upgrade' => $upgrade, 'occurred_at' => now()]);
+        $event = PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'is_upgrade' => $upgrade, 'occurred_at' => now()]);
+        // Mirror checkout: activate the purchased program (or the A-program at 25 PV) and credit upline step volume.
+        DB::transaction(function () use ($user, $item, $package, $event): void {
+            if ($package !== null) {
+                UserProgram::create(['user_id' => $user->id, 'program' => $package, 'activated_at' => now(), 'expires_at' => now()->addYear(), 'order_item_id' => $item->id]);
+            }
+            app(ProgramService::class)->activateProgramA($user, now());
+            app(StepVolumeService::class)->credit([$event]);
+        });
+
+        return $event;
     }
 }

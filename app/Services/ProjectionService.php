@@ -5,21 +5,20 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Models\ActivityPeriod;
-use App\Models\OrderItem;
 use App\Models\PvEvent;
 use App\Models\User;
 use App\Models\UserPeriodActivity;
+use App\Models\UserProgram;
 use App\Models\VolumeContribution;
 use App\Repositories\TreeRepository;
 use App\Services\Tree\StatusService;
 use Brick\Math\BigDecimal;
-use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
 
 final class ProjectionService
 {
-    public function __construct(private readonly TreeRepository $tree, private readonly StatusService $ranks) {}
+    public function __construct(private readonly TreeRepository $tree, private readonly StatusService $ranks, private readonly ProgramService $programs, private readonly BonusAccrualCalculator $calculator) {}
 
     /** @param array<int>|null $purchaserIds null is reserved for explicit reconciliation/final settlement. */
     public function reconcile(ActivityPeriod $period, ?array $purchaserIds = null, bool $final = false): void
@@ -57,33 +56,17 @@ final class ProjectionService
         $volumes = PvEvent::where('activity_period_id', $period->id)->whereIn('user_id', $ids)
             ->selectRaw('user_id, SUM(amount) AS personal, COALESCE(SUM(amount) FILTER (WHERE NOT is_upgrade), 0) AS ordinary')
             ->groupBy('user_id')->get()->keyBy('user_id');
-        $packages = OrderItem::join('orders', 'orders.id', '=', 'order_items.order_id')->whereIn('orders.user_id', $ids)
-            ->where('orders.wallet', 'regular_balance')->whereNull('orders.legacy_id')->whereIn('order_items.type', ['package_purchase', 'package_upgrade'])
-            ->where('orders.created_at', '<', $period->ends_at)->whereRaw("(order_items.snapshot->>'expires_at')::timestamptz > ?", [$period->starts_at])
-            ->whereNotExists(function ($query) use ($period): void {
-                $query->selectRaw('1')->from('package_entitlements as entitlement')->join('order_items as upgrade', 'upgrade.id', '=', 'entitlement.upgrade_item_id')
-                    ->join('orders as upgraded_order', 'upgraded_order.id', '=', 'upgrade.order_id')
-                    ->whereColumn('entitlement.order_item_id', 'order_items.id')->where('upgraded_order.created_at', '<', $period->ends_at);
-            })->get(['orders.user_id', 'order_items.snapshot'])->groupBy('user_id');
+        $reference = $this->referenceMoment($period);
+        $programs = $this->programs->activeAt($ids, $reference);
+        // Users whose program covered any part of the period stay active for it, so expiring later never shrinks rank volume.
+        $overlapping = UserProgram::whereIn('user_id', $ids)->where('activated_at', '<=', $reference)->where('expires_at', '>', $period->starts_at)
+            ->orderBy('program')->orderBy('expires_at')->get()->keyBy('user_id');
         $rows = [];
         foreach (User::whereIn('id', $ids)->get(['id']) as $user) {
-            $personal = (string) ($volumes->get($user->id)?->personal ?? '0');
-            $program = 'A';
-            $expiration = null;
-            foreach ($packages->get($user->id, collect()) as $item) {
-                $snapshot = $item->snapshot;
-                if (in_array($snapshot['program'] ?? '', ['B', 'C'], true) && $snapshot['program'] >= $program) {
-                    $candidate = CarbonImmutable::parse($snapshot['expires_at']);
-                    if ($snapshot['program'] > $program || $expiration === null || $candidate->greaterThan($expiration)) {
-                        $program = $snapshot['program'];
-                        $expiration = $candidate;
-                    }
-                }
-            }
-            $rows[] = ['user_id' => $user->id, 'activity_period_id' => $period->id, 'program' => $program,
-                'is_active' => $program !== 'A' || BigDecimal::of($personal)->isGreaterThanOrEqualTo('25'),
-                'personal_pv' => $personal, 'personal_pv_without_upgrade' => (string) ($volumes->get($user->id)?->ordinary ?? '0'),
-                'expires_at' => $expiration, 'recalculated_at' => now()];
+            $active = $programs[$user->id] ?? $overlapping->get($user->id);
+            $rows[] = ['user_id' => $user->id, 'activity_period_id' => $period->id, 'program' => $active->program ?? 'A', 'is_active' => $active !== null,
+                'personal_pv' => (string) ($volumes->get($user->id)?->personal ?? '0'), 'personal_pv_without_upgrade' => (string) ($volumes->get($user->id)?->ordinary ?? '0'),
+                'expires_at' => $active?->expires_at, 'recalculated_at' => now()];
         }
         if ($rows !== []) {
             UserPeriodActivity::upsert($rows, ['user_id', 'activity_period_id'], ['program', 'is_active', 'personal_pv', 'personal_pv_without_upgrade', 'expires_at', 'recalculated_at']);
@@ -145,39 +128,22 @@ final class ProjectionService
         $branches = VolumeContribution::where('activity_period_id', $period->id)->whereIn('ancestor_id', $ids)->groupBy('ancestor_id')
             ->selectRaw("ancestor_id, COALESCE(SUM(with_upgrade) FILTER (WHERE side='left'),0) AS l, COALESCE(SUM(with_upgrade) FILTER (WHERE side='right'),0) AS r, COALESCE(SUM(without_upgrade) FILTER (WHERE side='left'),0) AS lw, COALESCE(SUM(without_upgrade) FILTER (WHERE side='right'),0) AS rw")
             ->get()->keyBy('ancestor_id');
-        /*
-         * The invite (hamkor) bonus is earned only when the referral's very first order is a Pro (B) or Elite (C)
-         * package purchase; the sponsor earns their rate on that package's PV. A referral whose first order was
-         * anything else (e.g. program A products) never earns their sponsor the invite bonus.
-         */
-        $invite = DB::table('pv_events as e')->join('order_items as item', 'item.id', '=', 'e.order_item_id')->join('users as u', 'u.id', '=', 'e.user_id')
-            ->where('e.activity_period_id', $period->id)->whereIn('u.sponsor_id', $ids)
-            ->where('item.type', 'package_purchase')->whereRaw("item.snapshot->>'program' IN ('B', 'C')")
-            ->whereRaw('item.order_id = (SELECT MIN(first_order.id) FROM orders AS first_order WHERE first_order.user_id = u.id)')
-            // A partner who bought a package in the legacy system already earned their sponsor the hamkor (invite) bonus.
-            ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('orders as legacy')->whereColumn('legacy.user_id', 'u.id')->whereNotNull('legacy.legacy_id'))
-            ->groupBy('u.sponsor_id')->selectRaw('u.sponsor_id, SUM(e.amount) AS pv')->pluck('pv', 'sponsor_id');
+        $isCurrent = $period->starts_at->lessThanOrEqualTo(now()) && $period->ends_at->greaterThan(now());
+        $gift = $this->calculator->gift($ids, $period->starts_at, $period->ends_at, $period->cashback_tiers ?? []);
+        $binary = $isCurrent ? $this->calculator->binary($ids, now()) : [];
+        $invite = [];
+        foreach ($isCurrent ? $this->calculator->invites($ids, now()) : [] as $line) {
+            $invite[$line['sponsor_id']] = (string) BigDecimal::of($invite[$line['sponsor_id']] ?? '0')->plus($line['amount']);
+        }
         $updates = [];
         foreach (UserPeriodActivity::where('activity_period_id', $period->id)->whereIn('user_id', $ids)->get() as $activity) {
             $branch = $branches->get($activity->user_id);
-            $left = (string) ($branch?->l ?? '0');
-            $right = (string) ($branch?->r ?? '0');
-            $matched = BigDecimal::of($left)->isLessThan($right) ? $left : $right;
-            $rate = match ($activity->program) {
-                'B', 'C' => '12', default => '8'
-            };
-            $cashbackRate = '0';
-            foreach ($period->cashback_tiers as $tier) {
-                if (BigDecimal::of($activity->personal_pv)->isGreaterThanOrEqualTo($tier['minimum'])) {
-                    $cashbackRate = $tier['rate'];
-                }
-            }
-            $values = ['left_pv' => $left, 'right_pv' => $right, 'left_pv_without_upgrade' => (string) ($branch?->lw ?? '0'), 'right_pv_without_upgrade' => (string) ($branch?->rw ?? '0'),
-                'cashback' => $activity->is_active ? $this->percentage($activity->personal_pv, $cashbackRate) : '0.00',
-                'invite' => $activity->is_active ? $this->percentage((string) $invite->get($activity->user_id, '0'), $rate) : '0.00',
-                'binary' => $activity->is_active ? $this->percentage($matched, $rate) : '0.00', 'recalculated_at' => now()];
+            $values = ['left_pv' => (string) ($branch?->l ?? '0'), 'right_pv' => (string) ($branch?->r ?? '0'),
+                'left_pv_without_upgrade' => (string) ($branch?->lw ?? '0'), 'right_pv_without_upgrade' => (string) ($branch?->rw ?? '0'),
+                'cashback' => $gift[$activity->user_id]['amount'] ?? '0.00', 'invite' => (string) BigDecimal::of($invite[$activity->user_id] ?? '0')->toScale(2),
+                'binary' => $binary[$activity->user_id]['amount'] ?? '0.00', 'recalculated_at' => now()];
             $updates[] = ['user_id' => $activity->user_id, 'activity_period_id' => $period->id, ...$values];
-            if ($period->starts_at->lessThanOrEqualTo(now()) && $period->ends_at->greaterThan(now())) {
+            if ($isCurrent) {
                 $expected = (string) BigDecimal::of($values['cashback'])->plus($values['invite'])->plus($values['binary']);
                 DB::table('users')->where('id', $activity->user_id)->where('expected_income', '<>', $expected)->update(['expected_income' => $expected]);
             }
@@ -187,8 +153,11 @@ final class ProjectionService
         }
     }
 
-    private function percentage(string $pv, string $rate): string
+    /** Activity is shown as of now for the current period, otherwise as of the period's last moment. */
+    private function referenceMoment(ActivityPeriod $period): CarbonImmutable
     {
-        return (string) BigDecimal::of($pv)->multipliedBy($rate)->dividedBy('100', 2, RoundingMode::HalfUp);
+        $end = $period->ends_at->subSecond();
+
+        return $end->lessThan(now()) ? $end : CarbonImmutable::now();
     }
 }

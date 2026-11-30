@@ -24,7 +24,7 @@ use Illuminate\Validation\ValidationException;
 
 final class OrderService
 {
-    public function __construct(private readonly CartService $cart, private readonly ActivityPeriodService $periods, private readonly WalletPostingService $wallets, private readonly OutboxService $outbox) {}
+    public function __construct(private readonly CartService $cart, private readonly ActivityPeriodService $periods, private readonly WalletPostingService $wallets, private readonly OutboxService $outbox, private readonly ProgramService $programs, private readonly StepVolumeService $stepVolumes) {}
 
     /** @param array<string, mixed> $data */
     public function checkout(User $actor, array $data): Order
@@ -108,6 +108,8 @@ final class OrderService
                         'is_upgrade' => $line['type'] === 'package_upgrade', 'occurred_at' => $order->created_at]);
                 }
             }
+            $this->programs->activateForOrder($user, $order->load('items'));
+            $this->stepVolumes->credit(PvEvent::whereIn('order_item_id', $order->items->modelKeys())->orderBy('id')->get());
             foreach ($quote['stock'] as $productId => $quantity) {
                 ProductRegion::where('product_id', $productId)->where('region', $user->shoppingMarket() === 'KZ' ? 'kk' : 'uz')->decrement('stock', $quantity);
             }

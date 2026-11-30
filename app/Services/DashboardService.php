@@ -37,7 +37,7 @@ final class DashboardService
             DB::transaction(fn () => $outbox->record('projection:dashboard:'.$period->id.':'.$user->id, 'recalculate', ['period_id' => $period->id, 'user_id' => $user->id]));
         }
 
-        $bonuses = $this->bonuses($user, $period, $activity);
+        $bonuses = $this->bonuses($user, $period, $activity, $isCurrent);
         $total = BigDecimal::of($bonuses['cashback'])->plus($bonuses['invite'])->plus($bonuses['binary']);
         $region = $this->regions->present($request);
         $personalPv = BigDecimal::of($activity?->personal_pv ?? '0');
@@ -100,14 +100,19 @@ final class DashboardService
             'status' => $period->status, 'year' => $start->year, 'month' => $start->month];
     }
 
-    /** @return array{cashback: string, invite: string, binary: string, source: 'payouts'|'projection'} */
-    private function bonuses(User $user, ActivityPeriod $period, ?UserPeriodActivity $activity): array
+    /**
+     * Past periods show what was actually paid in them (several scheduled runs per period); the current period shows
+     * the bonuses still expected.
+     *
+     * @return array{cashback: string, invite: string, binary: string, source: 'payouts'|'projection'}
+     */
+    private function bonuses(User $user, ActivityPeriod $period, ?UserPeriodActivity $activity, bool $isCurrent): array
     {
-        if ($period->status === 'settled') {
+        if (! $isCurrent) {
             $payouts = BonusPayout::where('activity_period_id', $period->id)->where('user_id', $user->id)
-                ->whereIn('type', self::BONUS_TYPES)->pluck('amount', 'type');
+                ->whereIn('type', self::BONUS_TYPES)->groupBy('type')->selectRaw('type, SUM(amount) AS amount')->pluck('amount', 'type');
             if ($payouts->isNotEmpty()) {
-                return [...array_map(fn (string $type) => (string) ($payouts[$type] ?? '0.00'), array_combine(self::BONUS_TYPES, self::BONUS_TYPES)), 'source' => 'payouts'];
+                return [...array_map(fn (string $type) => (string) BigDecimal::of($payouts[$type] ?? '0')->toScale(2), array_combine(self::BONUS_TYPES, self::BONUS_TYPES)), 'source' => 'payouts'];
             }
         }
 

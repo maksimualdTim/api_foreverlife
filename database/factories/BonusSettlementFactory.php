@@ -13,6 +13,6 @@ class BonusSettlementFactory extends Factory
 {
     public function definition(): array
     {
-        return ['activity_period_id' => ActivityPeriod::factory(), 'started_at' => now()];
+        return ['activity_period_id' => ActivityPeriod::factory(), 'run_at' => fn () => now()->setTimezone('Asia/Tashkent')->startOfMonth()->subMonths(fake()->unique()->numberBetween(1, 600))->utc(), 'started_at' => now()];
     }
 }

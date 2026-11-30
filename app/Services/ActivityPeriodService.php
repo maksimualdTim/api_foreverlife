@@ -31,8 +31,9 @@ final class ActivityPeriodService
         return $this->at($this->at()->starts_at->subSecond());
     }
 
-    public function expiration(ActivityPeriod $start, int $periods): CarbonImmutable
+    /** A program runs for the given number of months from its own activation date. */
+    public function programExpiration(DateTimeInterface $activatedAt, int $months): CarbonImmutable
     {
-        return $start->starts_at->setTimezone(self::TIMEZONE)->addMonthsNoOverflow($periods)->utc();
+        return CarbonImmutable::instance($activatedAt)->setTimezone(self::TIMEZONE)->addMonthsNoOverflow($months)->utc();
     }
 }

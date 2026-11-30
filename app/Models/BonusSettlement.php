@@ -18,7 +18,7 @@ final class BonusSettlement extends Model
 
     protected function casts(): array
     {
-        return ['started_at' => 'immutable_datetime', 'calculated_at' => 'immutable_datetime', 'completed_at' => 'immutable_datetime', 'totals' => 'array'];
+        return ['run_at' => 'immutable_datetime', 'started_at' => 'immutable_datetime', 'calculated_at' => 'immutable_datetime', 'completed_at' => 'immutable_datetime', 'totals' => 'array'];
     }
 
     public function period(): BelongsTo
