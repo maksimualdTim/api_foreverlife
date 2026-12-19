@@ -29,6 +29,7 @@ use Throwable;
  * - the last of those orders per user → user_programs, so the user stays
  *   active for the package's number of months from that purchase or upgrade;
  * - `sa` travel and car (auto) bonuses → rank_rewards;
+ * - the `users.gift_received` mark → users, so a gift is not handed out twice;
  * - hamkor (invite) and step bonuses, card top-ups and the turnover that is
  *   not a package order (Forever+, regional fees) → legacy_report_entries.
  *
@@ -77,7 +78,7 @@ final class LegacyReportImporter
         if ($logger !== null) {
             $this->logger = Closure::fromCallable($logger);
         }
-        $this->report = ['orders' => 0, 'orders_updated' => 0, 'programs' => 0, 'programs_updated' => 0, 'programs_skipped' => 0, 'rank_rewards' => 0, 'rank_rewards_updated' => 0, 'invite' => 0, 'step' => 0, 'card_topup' => 0, 'turnover' => 0, 'already_imported' => 0, 'unmapped' => 0];
+        $this->report = ['orders' => 0, 'orders_updated' => 0, 'programs' => 0, 'programs_updated' => 0, 'programs_skipped' => 0, 'rank_rewards' => 0, 'rank_rewards_updated' => 0, 'gifts' => 0, 'invite' => 0, 'step' => 0, 'card_topup' => 0, 'turnover' => 0, 'already_imported' => 0, 'unmapped' => 0];
         if ($dryRun) {
             DB::beginTransaction();
         }
@@ -91,6 +92,8 @@ final class LegacyReportImporter
                 $this->importOrders($legacy, $source);
                 $this->log("[$market] Importing travel and car bonuses...");
                 $this->importRankRewards($legacy, $source);
+                $this->log("[$market] Importing received gifts...");
+                $this->importGifts($legacy);
                 $this->log("[$market] Importing bonuses, card top-ups and turnover...");
                 $this->importEntries($legacy, $source);
             }
@@ -235,6 +238,20 @@ final class LegacyReportImporter
                     }
                 });
             });
+    }
+
+    private function importGifts(Connection $legacy): void
+    {
+        foreach ($legacy->table('users')->where('gift_received', 1)->orderBy('id')->get(['id', 'gifted_at']) as $row) {
+            $userId = $this->user((int) $row->id);
+            if ($userId === null) {
+                continue;
+            }
+            // Never overwrite a gift marked in the new admin panel.
+            $marked = DB::table('users')->where('id', $userId)->where('gift_received', false)->update(['gift_received' => true,
+                'gifted_at' => $row->gifted_at === null ? null : CarbonImmutable::parse((string) $row->gifted_at, self::TIMEZONE)->utc(), 'updated_at' => now()]);
+            $this->report[$marked === 1 ? 'gifts' : 'already_imported']++;
+        }
     }
 
     private function importEntries(Connection $legacy, LegacySource $source): void

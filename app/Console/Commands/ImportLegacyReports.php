@@ -14,7 +14,7 @@ final class ImportLegacyReports extends Command
         {--market=ALL : ALL, UZ or KZ}
         {--dry-run : Import inside a transaction and roll it back}';
 
-    protected $description = 'Import legacy package orders with the activity of each user\'s last package, travel/car bonuses, hamkor and step bonuses, card top-ups and turnover for admin reports';
+    protected $description = 'Import legacy package orders with the activity of each user\'s last package, travel/car bonuses, received gifts, hamkor and step bonuses, card top-ups and turnover for admin reports';
 
     public function handle(LegacyReportImporter $importer): int
     {

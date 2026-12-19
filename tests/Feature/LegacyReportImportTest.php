@@ -36,6 +36,7 @@ final class LegacyReportImportTest extends TestCase
             $db->statement('CREATE TABLE bolimlarga (id INTEGER PRIMARY KEY, name TEXT)');
             $db->statement('CREATE TABLE za (id INTEGER PRIMARY KEY, tavarlar TEXT, package_variant_name TEXT, viloyat INTEGER, tuman INTEGER, com TEXT, `add` TEXT, `sum` TEXT, user INTEGER, ak INTEGER, hi INTEGER, time INTEGER)');
             $db->statement('CREATE TABLE order_package_variant_items (id INTEGER PRIMARY KEY, order_id INTEGER, product_name TEXT, product_code TEXT, qty INTEGER)');
+            $db->statement('CREATE TABLE users (id INTEGER PRIMARY KEY, gift_received INTEGER NOT NULL DEFAULT 0, gifted_at TEXT)');
             $db->statement('CREATE TABLE sa (id INTEGER PRIMARY KEY, user TEXT, t TEXT, n TEXT, me TEXT, amount_usd TEXT, time INTEGER, is_traveled INTEGER, traveled_at TEXT)');
             $db->statement('CREATE TABLE st (id INTEGER PRIMARY KEY, user INTEGER, ank INTEGER, `sum` TEXT, ak INTEGER, name TEXT, text TEXT, time INTEGER)');
             $db->statement('CREATE TABLE summs (id INTEGER PRIMARY KEY, user INTEGER, `sum` REAL, odd_sum REAL, st INTEGER, ak INTEGER, description TEXT, time TEXT)');
@@ -168,6 +169,30 @@ final class LegacyReportImportTest extends TestCase
 
         $this->assertSame([0, 1], [$report['programs'], $report['programs_skipped']]);
         $this->assertDatabaseCount('user_programs', 0);
+    }
+
+    public function test_received_gifts_are_imported_without_touching_marks_from_the_new_panel(): void
+    {
+        $withoutGift = User::factory()->create();
+        $markedInPanel = User::factory()->create(['gift_received' => true, 'gifted_at' => '2026-12-10 09:00:00+00']);
+        DB::table('legacy_user_mappings')->insert([
+            ['market' => 'UZ', 'legacy_user_id' => 12, 'legacy_key' => 1012, 'user_id' => $withoutGift->id],
+            ['market' => 'UZ', 'legacy_user_id' => 13, 'legacy_key' => 1013, 'user_id' => $markedInPanel->id],
+        ]);
+        DB::connection('legacy_uz')->table('users')->insert([
+            ['id' => 10, 'gift_received' => 1, 'gifted_at' => '2026-12-01 15:30:00'],
+            ['id' => 12, 'gift_received' => 0, 'gifted_at' => null],
+            ['id' => 13, 'gift_received' => 1, 'gifted_at' => '2026-12-01 15:30:00'],
+        ]);
+
+        $this->assertSame(1, app(LegacyReportImporter::class)->run()['gifts']);
+        $this->assertSame(0, app(LegacyReportImporter::class)->run()['gifts']);
+
+        $this->buyer->refresh();
+        $this->assertTrue($this->buyer->gift_received);
+        $this->assertSame('2026-12-01 10:30:00', $this->buyer->gifted_at->utc()->format('Y-m-d H:i:s'));
+        $this->assertFalse($withoutGift->fresh()->gift_received);
+        $this->assertSame('2026-12-10 09:00:00', $markedInPanel->fresh()->gifted_at->utc()->format('Y-m-d H:i:s'));
     }
 
     private function legacyOrder(int $id, int $packageId, int $kind, string $localTime): void
