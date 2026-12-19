@@ -43,3 +43,6 @@ miti:import-legacy
 
 Импорт отчетов
 legacy:import-reports
+(заказы + активность по последнему пакету: Start 3 мес, Pro 10 мес, Elite 18 мес)
+После него пересчитать текущий период
+bonuses:recalculate

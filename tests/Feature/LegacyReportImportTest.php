@@ -9,9 +9,13 @@ use App\Models\Order;
 use App\Models\RankReward;
 use App\Models\Region;
 use App\Models\User;
+use App\Models\UserProgram;
 use App\Services\Migration\LegacyReportImporter;
+use App\Services\ProgramService;
+use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\TestCase;
 
 final class LegacyReportImportTest extends TestCase
@@ -117,10 +121,71 @@ final class LegacyReportImportTest extends TestCase
         $this->assertDatabaseCount('legacy_report_entries', 6);
     }
 
+    #[DataProvider('lastPackages')]
+    public function test_the_last_package_sets_the_activity(int $packageId, int $kind, string $program, string $expiresAt): void
+    {
+        $this->legacyOrder(50, $packageId, $kind, '2026-11-15 12:00:00');
+
+        app(LegacyReportImporter::class)->run();
+
+        $userProgram = UserProgram::where('user_id', $this->buyer->id)->sole();
+        $this->assertSame([$program, '2026-11-15 12:00:00', $expiresAt], [$userProgram->program, $this->localTime($userProgram->activated_at), $this->localTime($userProgram->expires_at)]);
+        $this->assertSame(Order::where('legacy_id', 50)->sole()->items->sole()->id, $userProgram->order_item_id);
+        $programs = app(ProgramService::class);
+        $this->assertSame($program, $programs->activeProgram($this->buyer->id, $userProgram->expires_at->subSecond())?->program);
+        $this->assertNull($programs->activeProgram($this->buyer->id, $userProgram->expires_at));
+    }
+
+    /** @return array<string, array{int, int, string, string}> */
+    public static function lastPackages(): array
+    {
+        return [
+            'Start purchase' => [1, 1, 'A', '2027-02-15 12:00:00'],
+            'Pro purchase' => [3, 1, 'B', '2027-09-15 12:00:00'],
+            'Pro upgrade' => [3, 2, 'B', '2027-09-15 12:00:00'],
+            'Elite upgrade' => [5, 2, 'C', '2028-05-15 12:00:00'],
+        ];
+    }
+
+    public function test_a_rerun_moves_the_activity_to_a_newer_package_without_duplicates(): void
+    {
+        $this->assertSame(1, app(LegacyReportImporter::class)->run()['programs']);
+        $again = app(LegacyReportImporter::class)->run();
+        $this->assertSame([0, 0], [$again['programs'], $again['programs_updated']]);
+
+        $this->legacyOrder(50, 5, 2, '2026-11-15 12:00:00');
+        $upgraded = app(LegacyReportImporter::class)->run();
+
+        $this->assertSame([0, 1], [$upgraded['programs'], $upgraded['programs_updated']]);
+        $this->assertSame('C', UserProgram::where('user_id', $this->buyer->id)->sole()->program);
+    }
+
+    public function test_a_discontinued_last_package_grants_no_activity(): void
+    {
+        $this->legacyOrder(50, 2, 1, '2026-11-15 12:00:00');
+
+        $report = app(LegacyReportImporter::class)->run();
+
+        $this->assertSame([0, 1], [$report['programs'], $report['programs_skipped']]);
+        $this->assertDatabaseCount('user_programs', 0);
+    }
+
+    private function legacyOrder(int $id, int $packageId, int $kind, string $localTime): void
+    {
+        DB::connection('legacy_uz')->table('za')->insert(['id' => $id, 'tavarlar' => (string) $packageId, 'package_variant_name' => '', 'viloyat' => 14, 'tuman' => 0, 'com' => '', 'add' => '',
+            'sum' => '300', 'user' => 10, 'ak' => 1, 'hi' => $kind, 'time' => CarbonImmutable::parse($localTime, 'Asia/Tashkent')->getTimestamp()]);
+    }
+
+    private function localTime(CarbonImmutable $time): string
+    {
+        return $time->setTimezone('Asia/Tashkent')->format('Y-m-d H:i:s');
+    }
+
     public function test_a_dry_run_saves_nothing(): void
     {
         $this->artisan('legacy:import-reports', ['--market' => 'UZ', '--dry-run' => true])->expectsOutputToContain('Dry run: nothing was saved.')->assertSuccessful();
         $this->assertDatabaseCount('orders', 0);
+        $this->assertDatabaseCount('user_programs', 0);
         $this->assertDatabaseCount('rank_rewards', 0);
         $this->assertDatabaseCount('legacy_report_entries', 0);
         $this->artisan('legacy:import-reports', ['--market' => 'XX'])->assertFailed();

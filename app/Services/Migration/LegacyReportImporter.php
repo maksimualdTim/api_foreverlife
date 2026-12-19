@@ -6,6 +6,8 @@ namespace App\Services\Migration;
 
 use App\Models\Order;
 use App\Models\RankReward;
+use App\Models\UserProgram;
+use App\Services\ActivityPeriodService;
 use Brick\Math\BigDecimal;
 use Brick\Math\Exception\MathException;
 use Brick\Math\RoundingMode;
@@ -24,6 +26,8 @@ use Throwable;
  * - `za` package purchases and upgrades → order history (no activity period,
  *   no PV, no entitlement), so a referral who already bought in the legacy
  *   system no longer earns their sponsor the invite bonus again;
+ * - the last of those orders per user → user_programs, so the user stays
+ *   active for the package's number of months from that purchase or upgrade;
  * - `sa` travel and car (auto) bonuses → rank_rewards;
  * - hamkor (invite) and step bonuses, card top-ups and the turnover that is
  *   not a package order (Forever+, regional fees) → legacy_report_entries.
@@ -36,6 +40,18 @@ final class LegacyReportImporter
 
     private const TIMEZONE = 'Asia/Tashkent';
 
+    /**
+     * Legacy package id (Start, Pro, Elite) => program and months of activity. The discontinued Lux and Premium
+     * packages are not listed and grant no activity.
+     *
+     * @var array<int, array{program: string, months: int}>
+     */
+    private const PACKAGE_PROGRAMS = [
+        1 => ['program' => 'A', 'months' => 3],
+        3 => ['program' => 'B', 'months' => 10],
+        5 => ['program' => 'C', 'months' => 18],
+    ];
+
     private Closure $logger;
 
     /** @var array<int, int> legacy user id => target user id */
@@ -47,7 +63,7 @@ final class LegacyReportImporter
     /** @var array<string, int> */
     private array $report = [];
 
-    public function __construct()
+    public function __construct(private readonly ActivityPeriodService $periods)
     {
         $this->logger = static function (): void {};
     }
@@ -61,7 +77,7 @@ final class LegacyReportImporter
         if ($logger !== null) {
             $this->logger = Closure::fromCallable($logger);
         }
-        $this->report = ['orders' => 0, 'orders_updated' => 0, 'rank_rewards' => 0, 'rank_rewards_updated' => 0, 'invite' => 0, 'step' => 0, 'card_topup' => 0, 'turnover' => 0, 'already_imported' => 0, 'unmapped' => 0];
+        $this->report = ['orders' => 0, 'orders_updated' => 0, 'programs' => 0, 'programs_updated' => 0, 'programs_skipped' => 0, 'rank_rewards' => 0, 'rank_rewards_updated' => 0, 'invite' => 0, 'step' => 0, 'card_topup' => 0, 'turnover' => 0, 'already_imported' => 0, 'unmapped' => 0];
         if ($dryRun) {
             DB::beginTransaction();
         }
@@ -78,6 +94,8 @@ final class LegacyReportImporter
                 $this->log("[$market] Importing bonuses, card top-ups and turnover...");
                 $this->importEntries($legacy, $source);
             }
+            $this->log('Activating programs by the last package...');
+            $this->activatePrograms();
         } finally {
             if ($dryRun) {
                 DB::rollBack();
@@ -144,6 +162,40 @@ final class LegacyReportImporter
                     }
                 });
             });
+    }
+
+    /**
+     * Each user's activity follows their last legacy package across both markets, whether it was a purchase or an
+     * upgrade. Works from the imported orders, so a re-run also covers orders imported earlier.
+     */
+    private function activatePrograms(): void
+    {
+        $lastPackages = DB::table('orders')->join('order_items', 'order_items.order_id', '=', 'orders.id')->whereNotNull('orders.legacy_id')
+            ->selectRaw("DISTINCT ON (orders.user_id) orders.user_id, orders.created_at, order_items.id AS order_item_id, (order_items.snapshot->>'legacy_package_id')::int AS legacy_package_id")
+            ->orderBy('orders.user_id')->orderByDesc('orders.created_at')->orderByDesc('orders.legacy_id')->get();
+        foreach ($lastPackages->chunk(self::CHUNK) as $packages) {
+            DB::transaction(function () use ($packages): void {
+                $existing = UserProgram::whereIn('user_id', $packages->pluck('user_id'))
+                    ->whereIn('order_item_id', fn ($query) => $query->select('order_items.id')->from('order_items')->join('orders', 'orders.id', '=', 'order_items.order_id')->whereNotNull('orders.legacy_id'))
+                    ->get()->keyBy('user_id');
+                foreach ($packages as $package) {
+                    $program = self::PACKAGE_PROGRAMS[$package->legacy_package_id] ?? null;
+                    if ($program === null) {
+                        $this->report['programs_skipped']++;
+
+                        continue;
+                    }
+                    $activatedAt = CarbonImmutable::parse($package->created_at)->utc();
+                    $userProgram = $existing->get($package->user_id) ?? new UserProgram(['user_id' => $package->user_id]);
+                    $userProgram->fill(['program' => $program['program'], 'activated_at' => $activatedAt,
+                        'expires_at' => $this->periods->programExpiration($activatedAt, $program['months']), 'order_item_id' => $package->order_item_id]);
+                    if ($userProgram->isDirty()) {
+                        $this->report[$userProgram->exists ? 'programs_updated' : 'programs']++;
+                        $userProgram->save();
+                    }
+                }
+            });
+        }
     }
 
     private function importRankRewards(Connection $legacy, LegacySource $source): void
