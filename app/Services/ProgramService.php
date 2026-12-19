@@ -13,12 +13,12 @@ use Carbon\CarbonImmutable;
 use DateTimeInterface;
 
 /**
- * Programs run from their own activation date: the A-program for one month once the user has bought enough products,
- * B and C for the package's number of months from the package purchase.
+ * Programs run from their own activation date: the Start program (stored as A) for one month once the user has bought enough products,
+ * Pro (B) and Elite (C) for the package's number of months from the package purchase.
  */
 final class ProgramService
 {
-    public const A_PROGRAM_PV = '25';
+    public const START_PROGRAM_PV = '25';
 
     public function __construct(private readonly ActivityPeriodService $periods) {}
 
@@ -94,13 +94,13 @@ final class ProgramService
             }
             UserProgram::create(['user_id' => $user->id, 'program' => $snapshot['program'], 'activated_at' => $at, 'expires_at' => $snapshot['expires_at'], 'order_item_id' => $item->id]);
         }
-        $this->activateProgramA($user, $at);
+        $this->activateStartProgram($user, $at);
     }
 
     /**
-     * Activates the A-program once the PV bought since the user's last program ended reaches the threshold.
+     * Activates the Start program once the PV bought since the user's last program ended reaches the threshold.
      */
-    public function activateProgramA(User $user, DateTimeInterface $at): ?UserProgram
+    public function activateStartProgram(User $user, DateTimeInterface $at): ?UserProgram
     {
         $at = self::utc($at);
         if ($this->activeProgram($user->id, $at) !== null) {
@@ -108,7 +108,7 @@ final class ProgramService
         }
         $since = UserProgram::where('user_id', $user->id)->where('expires_at', '<=', $at)->max('expires_at');
         $pv = (string) (PvEvent::where('user_id', $user->id)->where('occurred_at', '<=', $at)->when($since !== null, fn ($query) => $query->where('occurred_at', '>=', $since))->sum('amount') ?? '0');
-        if (BigDecimal::of($pv)->isLessThan(self::A_PROGRAM_PV)) {
+        if (BigDecimal::of($pv)->isLessThan(self::START_PROGRAM_PV)) {
             return null;
         }
 

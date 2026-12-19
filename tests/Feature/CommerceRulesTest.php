@@ -123,7 +123,7 @@ final class CommerceRulesTest extends TestCase
 
         $this->travel(1)->minute();
         $this->pv($sponsor, '25');
-        // A-program products and gift-balance orders do not trigger the invite bonus; the later first package does.
+        // Start program products and gift-balance orders do not trigger the invite bonus; the later first package does.
         $this->pv($productFirst, '25');
         $this->pv($productFirst, '500', package: 'C');
         app(CartService::class)->add($giftFirst, ['type' => 'product_purchase', 'product_id' => $this->product()->id]);

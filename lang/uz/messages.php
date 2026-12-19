@@ -66,4 +66,8 @@ Kod 15 daqiqa amal qiladi. Uni Forever Life saytiga kiriting. Kodni hech kimga b
     'telegramLoginExpired' => 'Kirish vaqti tugadi. Telegram orqali qaytadan kiring.',
     'telegramLoginPhoneRequired' => 'Kirish uchun Telegram’ga telefon raqamingizni yuborishga ruxsat bering.',
     'telegramLoginPhoneInvalid' => 'Telegram’dagi telefon raqami qo‘llab-quvvatlanmaydi.',
+    'adminTopUpCode' => "Balansni :amount sh.b. ga to‘ldirish kodi: `:code`\n:minutes daqiqa amal qiladi. Agar to‘ldirishni so‘ramagan bo‘lsangiz, kodni hech kimga aytmang.",
+    'adminTopUpStartBot' => 'Kodni olish uchun botni oching, «Start» tugmasini bosing va kodni qayta so‘rang.',
+    'adminTopUpTelegramRequired' => 'Hisobga Telegram ulanmagan. Chiqib, Telegram orqali qaytadan kiring.',
+    'adminTopUpAttempts' => 'Noto‘g‘ri urinishlar juda ko‘p. Yangi kod so‘rang.',
 ];

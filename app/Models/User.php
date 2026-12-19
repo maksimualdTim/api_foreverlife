@@ -110,6 +110,12 @@ class User extends Authenticatable
         return $this->role === UserRole::Partner;
     }
 
+    /** Partners send money within their country; administrators send it to any partner. */
+    public function canTransferFunds(): bool
+    {
+        return $this->isPartner() || $this->role === UserRole::Admin;
+    }
+
     public function sponsor(): BelongsTo
     {
         return $this->belongsTo(

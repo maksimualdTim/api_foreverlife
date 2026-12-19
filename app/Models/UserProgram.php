@@ -9,7 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * A program (A, B or C) a user activated, running from its own activation date until it expires.
+ * A program (Start, Pro or Elite, stored as A, B and C) a user activated, running from its own activation date until it expires.
  */
 final class UserProgram extends Model
 {

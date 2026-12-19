@@ -66,4 +66,8 @@ return [
     'telegramLoginExpired' => 'Время входа истекло. Войдите через Telegram ещё раз.',
     'telegramLoginPhoneRequired' => 'Чтобы войти, разрешите Telegram передать номер телефона.',
     'telegramLoginPhoneInvalid' => 'Номер телефона из Telegram не поддерживается.',
+    'adminTopUpCode' => "Код для пополнения баланса на :amount у.е.: `:code`\nДействует :minutes мин. Если вы не запрашивали пополнение, никому не сообщайте код.",
+    'adminTopUpStartBot' => 'Чтобы получить код, откройте бота, нажмите «Старт» и запросите код ещё раз.',
+    'adminTopUpTelegramRequired' => 'К аккаунту не привязан Telegram. Выйдите и войдите через Telegram ещё раз.',
+    'adminTopUpAttempts' => 'Слишком много неверных попыток. Запросите новый код.',
 ];

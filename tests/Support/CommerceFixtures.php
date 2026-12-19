@@ -42,12 +42,12 @@ trait CommerceFixtures
             ...($package === null ? [] : ['snapshot' => ['program' => $package, 'expires_at' => now()->addYear()->toIso8601String()]])]);
 
         $event = PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'is_upgrade' => $upgrade, 'occurred_at' => now()]);
-        // Mirror checkout: activate the purchased program (or the A-program at 25 PV) and credit upline step volume.
+        // Mirror checkout: activate the purchased program (or the Start program at 25 PV) and credit upline step volume.
         DB::transaction(function () use ($user, $item, $package, $event): void {
             if ($package !== null) {
                 UserProgram::create(['user_id' => $user->id, 'program' => $package, 'activated_at' => now(), 'expires_at' => now()->addYear(), 'order_item_id' => $item->id]);
             }
-            app(ProgramService::class)->activateProgramA($user, now());
+            app(ProgramService::class)->activateStartProgram($user, now());
             app(StepVolumeService::class)->credit([$event]);
         });
 

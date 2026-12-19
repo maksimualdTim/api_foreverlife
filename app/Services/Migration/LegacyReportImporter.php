@@ -47,7 +47,7 @@ final class LegacyReportImporter
      *
      * @var array<int, array{program: string, months: int}>
      */
-    private const PACKAGE_PROGRAMS = [
+    public const PACKAGE_PROGRAMS = [
         1 => ['program' => 'A', 'months' => 3],
         3 => ['program' => 'B', 'months' => 10],
         5 => ['program' => 'C', 'months' => 18],

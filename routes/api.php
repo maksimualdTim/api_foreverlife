@@ -1,8 +1,10 @@
 <?php
 
 use App\Http\Controllers\Admin\AdminUserController;
+use App\Http\Controllers\Admin\BalanceController as AdminBalanceController;
 use App\Http\Controllers\Admin\BonusController;
 use App\Http\Controllers\Admin\CategoryController;
+use App\Http\Controllers\Admin\DashboardController as AdminDashboardController;
 use App\Http\Controllers\Admin\GeographyController;
 use App\Http\Controllers\Admin\GiftController;
 use App\Http\Controllers\Admin\ImpersonationController;
@@ -183,6 +185,10 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
     });
 
     Route::middleware(['auth', 'admin'])->prefix('admin')->name('admin.')->group(function (): void {
+        Route::get('/dashboard', AdminDashboardController::class)->name('dashboard');
+        Route::post('/balance/top-ups', [AdminBalanceController::class, 'store'])->middleware('throttle:5,10,admin-top-up|')->name('balance.top-ups.store');
+        Route::post('/balance/top-ups/{topUp}/confirm', [AdminBalanceController::class, 'confirm'])->middleware('throttle:20,10,admin-top-up-confirm|')->name('balance.top-ups.confirm');
+
         Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
         Route::patch('/users/{user:public_id}', [AdminUserController::class, 'update'])->name('users.update');
         Route::post('/users/{user:public_id}/ban', [AdminUserController::class, 'ban'])->name('users.ban');

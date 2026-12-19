@@ -66,4 +66,8 @@ return [
     'telegramLoginExpired' => 'Кіру уақыты аяқталды. Telegram арқылы қайта кіріңіз.',
     'telegramLoginPhoneRequired' => 'Кіру үшін Telegram-ға телефон нөміріңізді беруге рұқсат етіңіз.',
     'telegramLoginPhoneInvalid' => 'Telegram-дағы телефон нөміріне қолдау көрсетілмейді.',
+    'adminTopUpCode' => "Балансты :amount ш.б. толтыру коды: `:code`\n:minutes минут жарамды. Толтыруды сұрамаған болсаңыз, кодты ешкімге айтпаңыз.",
+    'adminTopUpStartBot' => 'Кодты алу үшін ботты ашып, «Старт» түймесін басыңыз да, кодты қайта сұраңыз.',
+    'adminTopUpTelegramRequired' => 'Аккаунтқа Telegram байланыстырылмаған. Шығып, Telegram арқылы қайта кіріңіз.',
+    'adminTopUpAttempts' => 'Қате әрекеттер тым көп. Жаңа код сұраңыз.',
 ];

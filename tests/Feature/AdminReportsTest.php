@@ -62,7 +62,7 @@ final class AdminReportsTest extends TestCase
         if ($package !== null) {
             UserProgram::factory()->create(['user_id' => $user->id, 'program' => $package, 'activated_at' => now(), 'expires_at' => now()->addYear(), 'order_item_id' => $item->id]);
         }
-        app(ProgramService::class)->activateProgramA($user, now());
+        app(ProgramService::class)->activateStartProgram($user, now());
     }
 
     public function test_reports_are_for_administrators_only(): void

@@ -220,14 +220,14 @@ final class CommerceSettlementTest extends TestCase
     {
         $this->travelTo(CarbonImmutable::parse('2026-09-10', 'Asia/Tashkent'));
         $user = User::factory()->create();
-        // 20 PV alone does not activate the A-program; reaching 25 PV does, and from then on PV counts.
+        // 20 PV alone does not activate the Start program; reaching 25 PV does, and from then on PV counts.
         $this->pv($user, '20');
         $this->travel(1)->day();
         $this->pv($user, '5');
         $this->travel(1)->day();
         $this->pv($user, '150');
         $this->assertDatabaseHas('user_programs', ['user_id' => $user->id, 'program' => 'A']);
-        // After the A-program ends (one month later) new PV counts only once the threshold is reached again.
+        // After the Start program ends (one month later) new PV counts only once the threshold is reached again.
         $this->travelTo(CarbonImmutable::parse('2026-10-12', 'Asia/Tashkent'));
         $this->pv($user, '10');
         config(['services.telegram.bot_token' => 'test', 'services.telegram.transfers_chat_id' => '-123']);

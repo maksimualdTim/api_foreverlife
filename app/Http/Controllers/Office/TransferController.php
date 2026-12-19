@@ -18,7 +18,7 @@ final class TransferController extends Controller
     ): JsonResponse {
         $actor = $request->user();
 
-        if (! $actor->isPartner()) {
+        if (! $actor->canTransferFunds()) {
             abort(403);
         }
 
@@ -44,8 +44,11 @@ final class TransferController extends Controller
                 '!=',
                 $actor->id,
             )
-            ->whereShoppingMarket(
-                $actor->shoppingMarket(),
+            ->when(
+                $actor->isPartner(),
+                fn ($query) => $query->whereShoppingMarket(
+                    $actor->shoppingMarket(),
+                ),
             )
             ->where(
                 function ($query) use (

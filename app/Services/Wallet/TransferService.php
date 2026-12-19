@@ -31,7 +31,7 @@ final class TransferService
         string $rawAmount,
         string $requestId,
     ): LedgerTransaction {
-        if (! $actor->isPartner()) {
+        if (! $actor->canTransferFunds()) {
             throw new AuthorizationException;
         }
 
@@ -170,9 +170,11 @@ final class TransferService
                     /*
                      * Переводы только между номерами
                      * одной страны (UZ ↔ UZ, KZ ↔ KZ).
+                     * Администратор отправляет в обе страны.
                      */
                     if (
-                        $sender->shoppingMarket()
+                        $sender->isPartner()
+                        && $sender->shoppingMarket()
                         !== $receiver->shoppingMarket()
                     ) {
                         throw ValidationException::withMessages([
@@ -478,7 +480,7 @@ final class TransferService
         User $user,
         bool $sender,
     ): void {
-        if (! $user->isPartner()) {
+        if ($sender ? ! $user->canTransferFunds() : ! $user->isPartner()) {
             throw ValidationException::withMessages([
                 $sender
                     ? 'amount'

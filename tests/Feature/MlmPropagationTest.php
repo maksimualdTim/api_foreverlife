@@ -43,7 +43,7 @@ final class MlmPropagationTest extends TestCase
         $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount, 'type' => $upgrade ? 'package_upgrade' : 'product_purchase']);
         $event = PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'is_upgrade' => $upgrade, 'occurred_at' => now()]);
         DB::transaction(function () use ($user, $event): void {
-            app(ProgramService::class)->activateProgramA($user, now());
+            app(ProgramService::class)->activateStartProgram($user, now());
             app(StepVolumeService::class)->credit([$event]);
         });
     }
