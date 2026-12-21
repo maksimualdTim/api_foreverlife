@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Feature\Services\Migration;
 
 use App\Services\Migration\LegacyImporter;
+use App\Services\Tree\StatusService;
 use Illuminate\Foundation\Testing\DatabaseMigrations;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -55,6 +56,24 @@ class LegacyImporterTest extends TestCase
             $this->assertStringContainsString('not empty', $e->getMessage());
         }
         $this->assertDatabaseCount('users', 4);
+    }
+
+    public function test_the_highest_legacy_rank_is_kept_even_below_current_terms(): void
+    {
+        $this->legacyUser('UZ');
+        DB::connection('legacy_uz')->table('user_rank_history')->insert([
+            ['id' => 1, 'user_id' => 1, 'rank' => 4, 'awarded_at' => 1700000000],
+            ['id' => 2, 'user_id' => 1, 'rank' => 1, 'awarded_at' => 1700000001],
+        ]);
+
+        app(LegacyImporter::class)->run();
+
+        $user = DB::table('users')->where('market', 'UZ')->where('public_id', '100')->sole();
+        $this->assertSame(4, $user->current_rank);
+        $this->assertDatabaseHas('user_rank_history', ['user_id' => $user->id, 'rank' => 4]);
+        // No volume and no partners: the Gold rank earned before stays after a recalculation.
+        DB::transaction(fn () => app(StatusService::class)->recalculate([$user->id]));
+        $this->assertSame(4, DB::table('users')->where('id', $user->id)->value('current_rank'));
     }
 
     public function test_legacy_groups_become_roles_in_both_markets(): void

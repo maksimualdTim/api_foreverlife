@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature\Services\Tree;
 
+use App\Enums\PartnerRank;
 use App\Models\User;
 use App\Services\Tree\StatusService;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -78,6 +79,43 @@ class StatusServiceTest extends TestCase
         $statuses = collect($result['statuses'])->keyBy('code');
         $this->assertSame(1, $statuses['bronze']['partners']['current']);
         $this->assertSame([$paid->public_id], array_column($statuses['bronze']['partners']['items'], 'publicId'));
+    }
+
+    /**
+     * @param  array<int>  $partnerRanks
+     */
+    #[TestWith([0, '1999.99', [0, 0], 0], 'leader needs 2 000 in the smaller branch')]
+    #[TestWith([0, '2000', [0], 0], 'leader needs two personal partners')]
+    #[TestWith([0, '2000', [0, 0], 1], 'leader')]
+    #[TestWith([0, '10000', [0, 0], 2], 'bronze')]
+    #[TestWith([0, '25000', [1, 0], 2], 'silver needs two leaders')]
+    #[TestWith([0, '25000', [1, 1], 3], 'silver')]
+    #[TestWith([0, '50000', [2, 2], 4], 'gold')]
+    #[TestWith([0, '95000', [3, 3], 5], 'platinum')]
+    #[TestWith([0, '190000', [4, 4], 6], 'ruby')]
+    #[TestWith([0, '380000', [5, 5], 7], 'emerald')]
+    #[TestWith([0, '720000', [6, 6, 6], 7], 'brilliant needs four rubies')]
+    #[TestWith([0, '720000', [6, 6, 6, 6], 8], 'brilliant')]
+    #[TestWith([0, '1500000', [7, 7, 7, 7], 9], 'prime')]
+    #[TestWith([2, '6000', [0, 0, 0], 2], 'a rank earned under the old terms is kept')]
+    #[TestWith([5, '0', [], 5], 'a rank is never lowered')]
+    public function test_recalculation_applies_life_bonus_terms_and_never_lowers_an_earned_rank(
+        int $currentRank, string $smallerBranch, array $partnerRanks, int $expectedRank,
+    ): void {
+        $owner = User::factory()->create(['current_rank' => $currentRank]);
+        DB::table('binary_tree_nodes')->insert(['user_id' => $owner->id]);
+        DB::table('binary_tree_volumes')->insert(['user_id' => $owner->id,
+            'left_volume_with_upgrade' => '9999999', 'right_volume_with_upgrade' => $smallerBranch]);
+        foreach ($partnerRanks as $rank) {
+            User::factory()->create(['sponsor_id' => $owner->id, 'current_rank' => $rank]);
+        }
+
+        DB::transaction(fn () => app(StatusService::class)->recalculate([$owner->id]));
+
+        $this->assertSame($expectedRank, $owner->fresh()->current_rank);
+        $statuses = collect(app(StatusService::class)->getOverview($owner->id)['statuses'])->keyBy('code');
+        $this->assertSame(['volume' => 2000, 'partners' => 2], ['volume' => $statuses['leader']['volume']['required'], 'partners' => $statuses['leader']['partners']['required']]);
+        $this->assertTrue($statuses[PartnerRank::from($expectedRank)->code()]['achieved']);
     }
 
     public function test_cabinet_status_page_exposes_an_unachieved_purchase_requirement_for_unpaid_user(): void

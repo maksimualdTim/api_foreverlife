@@ -16,7 +16,11 @@ final class LegacyRankImporter
     ) {}
 
     /**
-     * Загружает последний статус каждого legacy пользователя.
+     * Загружает наивысший статус каждого legacy пользователя.
+     *
+     * Полученный статус не отнимается, поэтому берём максимум,
+     * а не последнюю запись history, и не перепроверяем его
+     * по текущим условиям StatusService.
      *
      * @return array<int, array{
      *     user_key: int,
@@ -46,6 +50,7 @@ final class LegacyRankImporter
                         PARTITION BY urh.user_id
 
                         ORDER BY
+                            urh.rank DESC,
                             urh.awarded_at DESC,
                             urh.id DESC
                     ) AS row_num
@@ -175,11 +180,9 @@ final class LegacyRankImporter
             }
 
             /*
-             * Пока сохраняем также последнюю legacy
-             * запись в history.
-             *
-             * LegacyImporter сейчас и так импортировал
-             * только последнюю запись, а не всю историю.
+             * Пока сохраняем также legacy запись
+             * наивысшего статуса в history
+             * (не всю историю).
              */
             $this->target
                 ->table(

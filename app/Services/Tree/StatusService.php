@@ -14,6 +14,12 @@ use Illuminate\Support\Facades\DB;
 
 class StatusService
 {
+    /**
+     * Условия статусов «Life Bonus»: объём в меньшей ветке (левая + правая)
+     * и число лично приглашённых партнёров со статусом не ниже partner_rank.
+     * Пересчёт только повышает статус: полученный ранее статус сохраняется,
+     * даже если пользователь не проходит по текущим условиям.
+     */
     private const RULES = [
         [
             'rank' => 0,
@@ -23,55 +29,55 @@ class StatusService
         ],
         [
             'rank' => 1,
-            'volume' => 1500,
-            'partners' => 0,
+            'volume' => 2000,
+            'partners' => 2,
             'partner_rank' => 0,
         ],
         [
             'rank' => 2,
-            'volume' => 6000,
-            'partners' => 3,
+            'volume' => 10000,
+            'partners' => 2,
             'partner_rank' => 0,
         ],
         [
             'rank' => 3,
-            'volume' => 15000,
+            'volume' => 25000,
             'partners' => 2,
             'partner_rank' => 1,
         ],
         [
             'rank' => 4,
-            'volume' => 30000,
+            'volume' => 50000,
             'partners' => 2,
             'partner_rank' => 2,
         ],
         [
             'rank' => 5,
-            'volume' => 60000,
+            'volume' => 95000,
             'partners' => 2,
             'partner_rank' => 3,
         ],
         [
             'rank' => 6,
-            'volume' => 120000,
+            'volume' => 190000,
             'partners' => 2,
             'partner_rank' => 4,
         ],
         [
             'rank' => 7,
-            'volume' => 240000,
+            'volume' => 380000,
             'partners' => 2,
             'partner_rank' => 5,
         ],
         [
             'rank' => 8,
-            'volume' => 600000,
+            'volume' => 720000,
             'partners' => 4,
             'partner_rank' => 6,
         ],
         [
             'rank' => 9,
-            'volume' => 1000000,
+            'volume' => 1500000,
             'partners' => 4,
             'partner_rank' => 7,
         ],

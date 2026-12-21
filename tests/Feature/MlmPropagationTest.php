@@ -115,27 +115,28 @@ final class MlmPropagationTest extends TestCase
     {
         $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
         $root = User::factory()->create();
+        User::factory()->count(2)->create(['sponsor_id' => $root->id, 'current_rank' => 0]);
         $middle = User::factory()->create();
         $leaf = User::factory()->create();
         BinaryTreeNode::create(['user_id' => $root->id]);
         BinaryTreeNode::create(['user_id' => $middle->id, 'parent_user_id' => $root->id, 'position' => 'left']);
         BinaryTreeNode::create(['user_id' => $leaf->id, 'parent_user_id' => $middle->id, 'position' => 'left']);
-        DB::table('binary_tree_volumes')->insert(['user_id' => $root->id, 'left_volume_with_upgrade' => '1500', 'right_volume_with_upgrade' => '1500', 'left_volume_without_upgrade' => '1000', 'right_volume_without_upgrade' => '1000']);
+        DB::table('binary_tree_volumes')->insert(['user_id' => $root->id, 'left_volume_with_upgrade' => '2000', 'right_volume_with_upgrade' => '2000', 'left_volume_without_upgrade' => '1000', 'right_volume_without_upgrade' => '1000']);
         $period = app(ActivityPeriodService::class)->at();
         $this->pv($leaf, '15');
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1500']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '2000']);
         $this->pv($leaf, '10');
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1525', 'left_volume_without_upgrade' => '1025']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '2025', 'left_volume_without_upgrade' => '1025']);
         $this->assertSame(1, $root->fresh()->current_rank);
         $this->pv($leaf, '250', true);
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1775', 'left_volume_without_upgrade' => '1025']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '2275', 'left_volume_without_upgrade' => '1025']);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'left_pv' => '275', 'left_pv_without_upgrade' => '25']);
-        $this->assertDatabaseHas('rank_volume_baselines', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1500']);
+        $this->assertDatabaseHas('rank_volume_baselines', ['user_id' => $root->id, 'left_volume_with_upgrade' => '2000']);
         $this->assertDatabaseCount('volume_contributions', 2);
     }
 
@@ -143,13 +144,14 @@ final class MlmPropagationTest extends TestCase
     {
         $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
         $root = User::factory()->create();
+        User::factory()->count(2)->create(['sponsor_id' => $root->id, 'current_rank' => 0]);
         $middle = User::factory()->create();
         $leaf = User::factory()->create(['balance' => '1000']);
         $unrelated = User::factory()->create();
         BinaryTreeNode::create(['user_id' => $root->id]);
         BinaryTreeNode::create(['user_id' => $middle->id, 'parent_user_id' => $root->id, 'position' => 'left']);
         BinaryTreeNode::create(['user_id' => $leaf->id, 'parent_user_id' => $middle->id, 'position' => 'right']);
-        DB::table('binary_tree_volumes')->insert(['user_id' => $root->id, 'left_volume_with_upgrade' => '1200', 'right_volume_with_upgrade' => '1500', 'left_volume_without_upgrade' => '900', 'right_volume_without_upgrade' => '1000']);
+        DB::table('binary_tree_volumes')->insert(['user_id' => $root->id, 'left_volume_with_upgrade' => '1700', 'right_volume_with_upgrade' => '2000', 'left_volume_without_upgrade' => '900', 'right_volume_without_upgrade' => '1000']);
         $product = Product::factory()->has(ProductRegion::factory()->state(['region' => 'uz', 'stock' => 10]), 'regions')->create();
         $source = PackageVariant::factory()->create();
         $source->products()->attach($product, ['quantity' => 1]);
@@ -170,7 +172,7 @@ final class MlmPropagationTest extends TestCase
         $orders->checkout($leaf, [...$data, 'idempotency_key' => (string) Str::uuid()]);
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1700', 'left_volume_without_upgrade' => '1150']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '2200', 'left_volume_without_upgrade' => '1150']);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => false, 'left_pv' => '500', 'left_pv_without_upgrade' => '250', 'binary' => '0']);
         $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $middle->id, 'right_volume_with_upgrade' => '500', 'right_volume_without_upgrade' => '250']);
         $this->assertSame(1, $root->fresh()->current_rank);

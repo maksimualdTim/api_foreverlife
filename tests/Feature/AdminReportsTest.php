@@ -113,7 +113,7 @@ final class AdminReportsTest extends TestCase
         $partner = User::factory()->create(['current_rank' => 1]);
         User::factory()->count(3)->create(['sponsor_id' => $partner->id, 'current_rank' => 0]);
         BinaryTreeNode::create(['user_id' => $partner->id]);
-        DB::table('binary_tree_volumes')->insert(['user_id' => $partner->id, 'left_volume_with_upgrade' => '7000', 'right_volume_with_upgrade' => '6500']);
+        DB::table('binary_tree_volumes')->insert(['user_id' => $partner->id, 'left_volume_with_upgrade' => '10500', 'right_volume_with_upgrade' => '10000']);
         $this->legacyOrder($partner, 'package_purchase', '110.00', '2026-10-01 10:00', 1, 'Start');
         $this->legacyOrder($partner, 'package_upgrade', '290.00', '2026-10-20 10:00', 3, 'Pro');
 
