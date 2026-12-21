@@ -176,7 +176,7 @@ final class AdminReportsTest extends TestCase
         $march = $this->actingAs($admin)->getJson('/api/v1/admin/reports/statistics?year=2026')->assertOk()
             ->assertJsonPath('year', 2026)->assertJsonPath('years', [2026, 2025])->json('months.2');
         $this->assertSame(['month' => 3, 'users' => 2, 'travels' => '500.00', 'auto' => '12000.00', 'islambek' => '38.50', 'shohida' => '11.55', 'step' => '20.00',
-            'invite' => '40.00', 'cashback' => '7.50', 'packages' => '400.00', 'upgrades' => '290.00', 'turnover' => '770.00', 'cards' => '100.00'], $march);
+            'invite' => '40.00', 'cashback' => '7.50', 'pool' => '0.00', 'packages' => '400.00', 'upgrades' => '290.00', 'turnover' => '770.00', 'cards' => '100.00'], $march);
 
         $this->getJson('/api/v1/admin/reports/statistics?year=2026&market=KZ')->assertOk()
             ->assertJsonPath('months.2.users', 1)->assertJsonPath('months.2.turnover', '290.00')->assertJsonPath('months.2.travels', '0.00')

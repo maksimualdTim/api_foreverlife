@@ -24,7 +24,7 @@ final class StatisticsReport
     /** Shohida's share of the common purchasing volume. */
     private const SHOHIDA_RATE = '0.015';
 
-    public const MONEY_COLUMNS = ['travels', 'auto', 'islambek', 'shohida', 'step', 'invite', 'cashback', 'packages', 'upgrades', 'turnover', 'cards'];
+    public const MONEY_COLUMNS = ['travels', 'auto', 'islambek', 'shohida', 'step', 'invite', 'cashback', 'pool', 'packages', 'upgrades', 'turnover', 'cards'];
 
     /**
      * @return array{months: list<array<string, int|string>>, totals: array<string, int|string>}
@@ -56,6 +56,7 @@ final class StatisticsReport
             'step' => $this->sum($legacy('step'), $payouts('binary')),
             'invite' => $this->sum($legacy('invite'), $payouts('invite')),
             'cashback' => $payouts('cashback'),
+            'pool' => $payouts('pool'),
             'packages' => $packages('package_purchase'),
             'upgrades' => $packages('package_upgrade'),
             // Common purchasing volume: every order paid from the regular balance, plus legacy Forever+ and regional fees.

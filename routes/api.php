@@ -145,6 +145,7 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
         Route::get('/partners', [PersonalPartnersController::class, 'index'])->name('office.partners');
         Route::get('/tree', [CabinetController::class, 'tree'])->name('office.tree');
         Route::get('/tree/subtree', [TreeController::class, 'subtree'])->name('office.tree.subtree');
+        Route::get('/tree/linear', [TreeController::class, 'linear'])->name('office.tree.linear');
         Route::get('/tree/search', [TreeController::class, 'search'])->name('office.tree.search');
         Route::get('/tree/available', [TreeController::class, 'available'])->name('office.tree.available');
         Route::post('/tree/placements', [TreeController::class, 'place'])->name('office.tree.place');
@@ -215,7 +216,8 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
             Route::patch('/travelers/{reward}', [ReportController::class, 'markTrip'])->whereNumber('reward')->name('travelers.update');
             Route::get('/packages', [ReportController::class, 'packages'])->name('packages');
             Route::get('/upgrades', [ReportController::class, 'upgrades'])->name('upgrades');
-            Route::get('/bonuses/{type}', [ReportController::class, 'bonuses'])->whereIn('type', ['invite', 'cashback', 'step'])->name('bonuses');
+            Route::get('/bonuses/{type}', [ReportController::class, 'bonuses'])->whereIn('type', ['invite', 'cashback', 'step', 'pool'])->name('bonuses');
+            Route::get('/pool-bonuses', [ReportController::class, 'poolBonuses'])->name('pool-bonuses');
         });
         Route::patch('/bonus-settings', [BonusController::class, 'update'])->name('bonuses.settings');
 

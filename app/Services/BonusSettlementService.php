@@ -11,6 +11,7 @@ use App\Models\BonusPayout;
 use App\Models\BonusSettlement;
 use App\Models\Notification;
 use App\Models\OutboxEvent;
+use App\Models\PoolBonusFund;
 use App\Models\User;
 use App\Services\Wallet\WalletPostingService;
 use Brick\Math\BigDecimal;
@@ -23,7 +24,7 @@ use Throwable;
 
 /**
  * Scheduled bonus accrual: the step (binary) and invite bonuses on the 1st, 8th, 16th and 24th of every month, and
- * the gift bonus (cashback) only on the 8th, for the 8th-to-8th window that just ended.
+ * the gift bonus (cashback) and the pool bonus only on the 8th, for the 8th-to-8th window that just ended.
  */
 final class BonusSettlementService
 {
@@ -33,7 +34,8 @@ final class BonusSettlementService
     public const GIFT_DAY = 8;
 
     public function __construct(private readonly OfficeMaintenanceService $maintenance, private readonly ActivityPeriodService $periods, private readonly BonusAccrualCalculator $calculator,
-        private readonly ProjectionService $projections, private readonly WalletPostingService $wallets, private readonly OutboxService $outbox) {}
+        private readonly ProjectionService $projections, private readonly WalletPostingService $wallets, private readonly OutboxService $outbox,
+        private readonly PoolBonusCalculator $pool) {}
 
     /** The latest scheduled run moment (00:00 Tashkent on an accrual day) at or before the given time. */
     public function scheduledRunAt(?DateTimeInterface $at = null): CarbonImmutable
@@ -97,18 +99,24 @@ final class BonusSettlementService
             }
             $this->pay($run);
             DB::transaction(function () use ($run, $runAt): void {
-                $totals = ['cashback' => '0.00', 'binary' => '0.00', 'invite' => '0.00'];
+                $totals = ['cashback' => '0.00', 'binary' => '0.00', 'invite' => '0.00', 'pool' => '0.00'];
                 foreach (BonusPayout::where('bonus_settlement_id', $run->id)->selectRaw('type, SUM(amount) AS total')->groupBy('type')->get() as $row) {
                     $totals[$row->type] = (string) BigDecimal::of($row->total)->toScale(2);
                 }
-                $totals['total'] = (string) BigDecimal::of($totals['cashback'])->plus($totals['binary'])->plus($totals['invite'])->toScale(2);
+                $totals['total'] = (string) BigDecimal::of($totals['cashback'])->plus($totals['binary'])->plus($totals['invite'])->plus($totals['pool'])->toScale(2);
                 $run->update(['completed_at' => now(), 'totals' => $totals, 'last_error' => null]);
                 if ($this->isGiftRun($runAt)) {
                     ActivityPeriod::whereKey($run->activity_period_id)->update(['status' => 'settled']);
                 }
                 $this->outbox->record('settlement:'.$run->id.':completed', 'settlement_completed', ['settlement_id' => $run->id]);
+                if (BonusPayout::where('bonus_settlement_id', $run->id)->where('type', 'pool')->exists()) {
+                    $this->outbox->record('settlement:'.$run->id.':pool_report', 'pool_report', ['settlement_id' => $run->id]);
+                }
             });
             $this->deliver($run, 'completed');
+            if (OutboxEvent::where('event_key', 'settlement:'.$run->id.':pool_report')->exists()) {
+                $this->deliver($run, 'pool_report');
+            }
 
             return $run->fresh();
         } catch (Throwable $exception) {
@@ -143,6 +151,26 @@ final class BonusSettlementService
             foreach ($this->calculator->gift(null, $period->starts_at, $period->ends_at, $period->cashback_tiers ?? []) as $userId => $line) {
                 BonusAccrual::create(['bonus_settlement_id' => $run->id, 'user_id' => $userId, 'type' => 'cashback', 'amount' => $line['amount'], 'calculation' => $line]);
             }
+            $this->calculatePool($run, $period);
+        }
+    }
+
+    /** Freezes every tier's pool fund and an equal share of it for each qualified partner. */
+    private function calculatePool(BonusSettlement $run, ActivityPeriod $period): void
+    {
+        $pool = $this->pool->calculate($period);
+        foreach ($pool['tiers'] as $tier) {
+            PoolBonusFund::create(['bonus_settlement_id' => $run->id, 'activity_period_id' => $period->id, 'rank' => $tier['rank'], 'minimum_branch_pv' => $tier['minimum'],
+                'rate' => $tier['rate'], 'company_pv' => $pool['company_pv'], 'fund' => $tier['fund'], 'participants' => count($tier['participants']), 'share' => $tier['share']]);
+            if (! BigDecimal::of($tier['share'])->isPositive()) {
+                continue;
+            }
+            foreach ($tier['participants'] as $userId) {
+                $partner = $pool['partners'][$userId];
+                BonusAccrual::create(['bonus_settlement_id' => $run->id, 'user_id' => $userId, 'type' => 'pool', 'amount' => $tier['share'], 'calculation' => [
+                    'tier' => $tier['rank'], 'status' => $partner['rank'], 'minimum' => $tier['minimum'], 'rate' => $tier['rate'], 'company_pv' => $pool['company_pv'],
+                    'fund' => $tier['fund'], 'participants' => count($tier['participants']), 'branches' => $partner['branches'], 'amount' => $tier['share']]]);
+            }
         }
     }
 
@@ -170,7 +198,7 @@ final class BonusSettlementService
                 $payout = BonusPayout::create(['activity_period_id' => $run->activity_period_id, 'bonus_settlement_id' => $run->id, 'user_id' => $user->id, 'type' => $type,
                     'amount' => $amount, 'ledger_transaction_id' => $posting->id, 'calculation' => ['run_at' => $run->run_at->toISOString(), 'lines' => $calculation]]);
                 Notification::create(['user_id' => $user->id, 'type' => $type.'_bonus_credited', 'title' => 'Начислен бонус',
-                    'message' => sprintf('%s: %s у.е.', ['cashback' => 'Кэшбэк', 'invite' => 'Инвайт', 'binary' => 'Бинар'][$type], $amount),
+                    'message' => sprintf('%s: %s у.е.', ['cashback' => 'Кэшбэк', 'invite' => 'Инвайт', 'binary' => 'Бинар', 'pool' => 'Pool-бонус'][$type], $amount),
                     'data' => ['payout_id' => $payout->id, 'wallet' => $wallet->value, 'url' => '/office/balance'], 'created_at' => now()]);
             }, attempts: 3);
         }

@@ -548,4 +548,45 @@ class TreeRepository
             'total' => (int) $total,
         ];
     }
+
+    /**
+     * The linear (sponsorship) downline of a user, the user included at depth 0, with the period PV of active members.
+     *
+     * @return list<object{user_id: int, sponsor_id: int|null, depth: int, pv: string|null}>
+     */
+    public function linearDownline(int $rootUserId, int $periodId): array
+    {
+        return DB::select(<<<'SQL'
+            WITH RECURSIVE downline AS (
+                SELECT id AS user_id, sponsor_id, 0 AS depth, ARRAY[id] AS path FROM users WHERE id = ?
+                UNION ALL
+                SELECT u.id, u.sponsor_id, d.depth + 1, d.path || u.id
+                FROM users u JOIN downline d ON u.sponsor_id = d.user_id
+                WHERE NOT u.id = ANY(d.path)
+            )
+            SELECT d.user_id, d.sponsor_id, d.depth, a.personal_pv AS pv
+            FROM downline d
+            LEFT JOIN user_period_activities a ON a.user_id = d.user_id AND a.activity_period_id = ? AND a.is_active
+            ORDER BY d.depth, d.user_id
+            SQL, [$rootUserId, $periodId]);
+    }
+
+    /** Whether the user is the owner or one of the owner's linear (sponsorship) downline. */
+    public function isInLinearDownline(int $ownerUserId, int $userId): bool
+    {
+        if ($ownerUserId === $userId) {
+            return true;
+        }
+
+        return (bool) DB::selectOne(<<<'SQL'
+            WITH RECURSIVE upline AS (
+                SELECT sponsor_id, ARRAY[id] AS path FROM users WHERE id = ?
+                UNION ALL
+                SELECT u.sponsor_id, up.path || u.id
+                FROM users u JOIN upline up ON u.id = up.sponsor_id
+                WHERE NOT u.id = ANY(up.path)
+            )
+            SELECT EXISTS (SELECT 1 FROM upline WHERE sponsor_id = ?) AS found
+            SQL, [$userId, $ownerUserId])->found;
+    }
 }

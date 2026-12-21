@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace App\Http\Controllers\Admin;
 
+use App\Enums\PartnerRank;
 use App\Http\Controllers\Controller;
+use App\Models\PoolBonusFund;
 use App\Models\RankReward;
 use App\Services\ActivityPeriodService;
+use App\Services\PoolBonusCalculator;
 use App\Services\Reports\StatisticsReport;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
@@ -25,7 +28,7 @@ final class ReportController extends Controller
     private const PER_PAGE = 50;
 
     /** Report type => [legacy_report_entries.kind, bonus_payouts.type]. */
-    private const BONUSES = ['invite' => ['invite', 'invite'], 'cashback' => [null, 'cashback'], 'step' => ['step', 'binary']];
+    private const BONUSES = ['invite' => ['invite', 'invite'], 'cashback' => [null, 'cashback'], 'step' => ['step', 'binary'], 'pool' => [null, 'pool']];
 
     public function statistics(Request $request, StatisticsReport $report): JsonResponse
     {
@@ -71,6 +74,35 @@ final class ReportController extends Controller
                 'period' => $row->period_starts_at === null ? null : ['starts_at' => $this->iso($row->period_starts_at), 'ends_at' => $this->iso($row->period_ends_at)]]);
 
         return response()->json(['bonuses' => $page, 'total_amount' => $this->decimal((clone $union)->sum('amount')), 'filters' => array_filter($filters)]);
+    }
+
+    /**
+     * Pool bonus statistics: the expected pools of the open period and the funds frozen by past accrual runs on the 8th.
+     */
+    public function poolBonuses(PoolBonusCalculator $pool, ActivityPeriodService $periods): JsonResponse
+    {
+        $period = $periods->at();
+        $projection = $pool->calculate($period);
+        $tier = fn (int $rank): array => PartnerRank::from($rank)->status();
+        $paid = DB::table('bonus_payouts')->where('type', 'pool')->groupBy('bonus_settlement_id')
+            ->selectRaw('bonus_settlement_id, SUM(amount) AS amount, COUNT(DISTINCT user_id) AS recipients')->get()->keyBy('bonus_settlement_id');
+        $runs = PoolBonusFund::with('settlement.period')->orderByDesc('bonus_settlement_id')->orderBy('rank')->limit(24 * count(PoolBonusCalculator::TIERS))->get()
+            ->groupBy('bonus_settlement_id')->map(fn ($funds, $settlementId): array => [
+                'run_at' => $this->iso($funds->first()->settlement->run_at),
+                'period' => ['starts_at' => $this->iso($funds->first()->settlement->period->starts_at), 'ends_at' => $this->iso($funds->first()->settlement->period->ends_at)],
+                'company_pv' => $this->decimal($funds->first()->company_pv), 'paid' => $this->decimal($paid->get($settlementId)?->amount ?? '0'),
+                'recipients' => (int) ($paid->get($settlementId)?->recipients ?? 0),
+                'tiers' => $funds->map(fn (PoolBonusFund $fund): array => [...$tier($fund->rank), 'rank' => $fund->rank, 'minimum' => $fund->minimum_branch_pv, 'rate' => $fund->rate,
+                    'fund' => $fund->fund, 'participants' => $fund->participants, 'share' => $fund->share])->values()->all(),
+            ])->values();
+
+        return response()->json([
+            'current' => ['period' => ['starts_at' => $this->iso($period->starts_at), 'ends_at' => $this->iso($period->ends_at)], 'company_pv' => $projection['company_pv'],
+                'tiers' => array_map(fn (array $row): array => [...$tier($row['rank']), 'rank' => $row['rank'], 'minimum' => $row['minimum'], 'rate' => $row['rate'], 'fund' => $row['fund'],
+                    'participants' => count($row['participants']), 'share' => $row['share']], $projection['tiers'])],
+            'runs' => $runs,
+            'total_paid' => $this->decimal(DB::table('bonus_payouts')->where('type', 'pool')->sum('amount')),
+        ]);
     }
 
     public function ranks(Request $request): JsonResponse
