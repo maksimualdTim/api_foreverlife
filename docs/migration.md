@@ -1,3 +1,9 @@
+Пересоздать временную базу данных
+sudo mysql -e "CREATE DATABASE foreverlife_temp_uz CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+sudo mysqldump --single-transaction --routines --triggers foreverlife_uz | sudo mysql foreverlife_temp_uz
+sudo mysql -e "CREATE DATABASE foreverlife_temp_kz CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+sudo mysqldump --single-transaction --routines --triggers foreverlife_kz | sudo mysql foreverlife_temp_kz
+
 Удалить дубли из uz базы (в скобках аккаунт к удалению)
 998884498282 (1428988)
 998900330015 (6080955)

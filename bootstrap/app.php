@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\ApiContext;
 use App\Http\Middleware\EnsureAdmin;
+use App\Http\Middleware\EnsureFundsAreUnlocked;
 use App\Http\Middleware\EnsureGuest;
 use App\Http\Middleware\EnsureOfficeIsAvailable;
 use App\Http\Middleware\EnsurePasswordSignIn;
@@ -32,6 +33,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->alias([
             'admin' => EnsureAdmin::class,
             'office-available' => EnsureOfficeIsAvailable::class,
+            'funds-unlocked' => EnsureFundsAreUnlocked::class,
             'guest' => EnsureGuest::class,
             'password-sign-in' => EnsurePasswordSignIn::class,
             'flow' => FlowSession::class,

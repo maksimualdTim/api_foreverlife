@@ -12,7 +12,7 @@ use App\Services\ShoppingRegion;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
-/** An administrator signs in as a partner and back; both answer with the token pair to use next. */
+/** An administrator or a manager signs in as a partner and back; both answer with the token pair to use next. */
 final class ImpersonationController extends Controller
 {
     public function store(Request $request, User $user, ImpersonationService $impersonation, ShoppingRegion $regions): JsonResponse

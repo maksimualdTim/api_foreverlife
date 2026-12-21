@@ -101,6 +101,63 @@ final class ImpersonationTest extends TestCase
         $this->api('POST', '/impersonation/leave')->assertOk()->assertJsonPath('user.id', $admin->id);
     }
 
+    public function test_manager_views_a_partner_account_without_moving_money_and_returns(): void
+    {
+        $manager = User::factory()->create(['role' => 'manager']);
+        $partner = User::factory()->create();
+        $this->signIn($manager);
+
+        $pair = $this->api('POST', '/admin/users/'.$partner->public_id.'/impersonate')->assertOk()->json();
+        $this->withToken($this->postJson('/api/v1/auth/refresh', ['refresh_token' => $pair['refresh_token']])->assertOk()->json('access_token'));
+
+        $this->api('GET', '/session')->assertJsonPath('user.id', $partner->id)->assertJsonPath('impersonation.active', true)->assertJsonPath('impersonation.fundsLocked', true);
+        $this->api('GET', '/dashboard')->assertOk();
+        $this->api('GET', '/orders')->assertOk();
+
+        foreach (['/balance/transfers', '/balance/top-ups', '/ru/checkout'] as $uri) {
+            $this->api('POST', $uri)->assertForbidden()->assertJsonPath('message', __('messages.impersonationFundsLocked'));
+        }
+
+        $left = $this->api('POST', '/impersonation/leave')->assertOk()->assertJsonPath('user.id', $manager->id);
+        $this->useTokensFrom($left);
+        $this->api('GET', '/admin/users')->assertOk();
+    }
+
+    public function test_administrator_and_partner_keep_access_to_money(): void
+    {
+        $admin = User::factory()->create(['role' => 'admin']);
+        $partner = User::factory()->create();
+
+        $this->signIn($partner);
+        $this->api('GET', '/session')->assertJsonPath('impersonation.fundsLocked', false);
+        $this->api('POST', '/balance/transfers')->assertUnprocessable();
+
+        $this->signIn($admin);
+        $this->useTokensFrom($this->api('POST', '/admin/users/'.$partner->public_id.'/impersonate')->assertOk());
+        $this->api('GET', '/session')->assertJsonPath('impersonation.fundsLocked', false);
+        $this->api('POST', '/balance/transfers')->assertUnprocessable();
+    }
+
+    /** Otherwise the token would turn into an ordinary partner session with the money unlocked. */
+    public function test_manager_session_ends_with_the_role_or_once_the_partner_joins_the_staff(): void
+    {
+        $manager = User::factory()->create(['role' => 'manager']);
+        $partner = User::factory()->create();
+        $this->signIn($manager);
+        $pair = $this->api('POST', '/admin/users/'.$partner->public_id.'/impersonate')->assertOk()->json();
+        $this->withToken($pair['access_token']);
+
+        $manager->forceFill(['role' => 'partner'])->save();
+        $this->api('GET', '/dashboard')->assertUnauthorized();
+        $this->postJson('/api/v1/auth/refresh', ['refresh_token' => $pair['refresh_token']])->assertUnauthorized();
+
+        $manager->forceFill(['role' => 'manager'])->save();
+        $this->api('GET', '/dashboard')->assertOk();
+
+        $partner->forceFill(['role' => 'admin'])->save();
+        $this->api('GET', '/admin/dashboard')->assertUnauthorized();
+    }
+
     public function test_impersonation_ends_when_the_administrator_loses_the_role(): void
     {
         $admin = User::factory()->create(['role' => 'admin']);
@@ -108,7 +165,7 @@ final class ImpersonationTest extends TestCase
         $this->signIn($admin);
         $this->useTokensFrom($this->api('POST', '/admin/users/'.$banned->public_id.'/impersonate'));
 
-        $admin->forceFill(['role' => 'manager'])->save();
+        $admin->forceFill(['role' => 'storekeeper'])->save();
 
         $this->api('GET', '/dashboard')->assertUnauthorized();
     }
@@ -162,10 +219,10 @@ final class ImpersonationTest extends TestCase
         $this->api('GET', '/session')->assertJsonPath('impersonation.active', false);
     }
 
-    public function test_a_token_naming_a_non_admin_actor_does_not_unlock_a_banned_account(): void
+    public function test_a_token_naming_an_actor_without_access_does_not_unlock_a_banned_account(): void
     {
         $user = $this->bannedUser();
-        $fakeActor = User::factory()->create(['role' => 'manager']);
+        $fakeActor = User::factory()->create(['role' => 'storekeeper']);
         $pair = app(MobileTokenService::class)->issue($user, impersonatorId: $fakeActor->id);
 
         $this->withToken($pair['access_token']);

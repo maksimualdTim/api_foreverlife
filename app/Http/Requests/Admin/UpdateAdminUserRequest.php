@@ -84,10 +84,10 @@ final class UpdateAdminUserRequest extends FormRequest
                     )
                     ->ignore($target->id),
             ],
-            'role' => [
-                'required',
-                Rule::enum(UserRole::class),
-            ],
+            // Managers edit accounts without touching the role.
+            'role' => $this->user()?->can('change-user-role')
+                ? ['required', Rule::enum(UserRole::class)]
+                : ['prohibited'],
         ];
     }
 

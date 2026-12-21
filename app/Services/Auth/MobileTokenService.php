@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace App\Services\Auth;
 
-use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\User;
 use Carbon\Carbon;
@@ -12,6 +11,7 @@ use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Str;
 use stdClass;
 
@@ -54,7 +54,8 @@ final class MobileTokenService
 
     /**
      * The account a token authenticates. A changed password invalidates every token;
-     * blocked or inactive accounts are rejected unless an administrator impersonates them.
+     * blocked or inactive accounts are rejected unless a staff member impersonates them.
+     * An impersonation token works only while that staff member may still use it.
      */
     public function user(stdClass $token): ?User
     {
@@ -62,25 +63,29 @@ final class MobileTokenService
         if ($user === null || ! hash_equals($token->password_fingerprint, hash('sha256', $user->getAuthPassword()))) {
             return null;
         }
-        if (($user->banned_at !== null || $user->status !== UserStatus::Active) && $this->impersonator($token, $user) === null) {
+        if ($token->impersonator_id !== null) {
+            return $this->impersonator($token, $user) === null ? null : $user;
+        }
+        if ($user->banned_at !== null || $user->status !== UserStatus::Active) {
             return null;
         }
 
         return $user;
     }
 
-    /** The administrator acting through an impersonation token, while that administrator may still do so. */
+    /** The staff member acting through an impersonation token, while they may still manage the account. */
     public function impersonator(stdClass $token, ?User $target = null): ?User
     {
         if (! isset($token->impersonator_id) || $token->impersonator_id === null) {
             return null;
         }
-        $admin = User::query()->where('role', UserRole::Admin->value)->whereNull('banned_at')->find((int) $token->impersonator_id);
-        if ($admin === null || (int) $admin->id === (int) ($target?->id ?? $token->user_id)) {
+        $actor = User::find((int) $token->impersonator_id);
+        $target ??= User::find((int) $token->user_id);
+        if ($actor === null || $target === null || $actor->is($target) || Gate::forUser($actor)->denies('manage-user', $target)) {
             return null;
         }
 
-        return $admin;
+        return $actor;
     }
 
     /** @return array<string, mixed> */

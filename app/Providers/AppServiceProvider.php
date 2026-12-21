@@ -48,6 +48,19 @@ class AppServiceProvider extends ServiceProvider
         // Partner gifts: administrators and managers, as in the legacy dashboard.
         Gate::define('manage-gifts', fn (User $user): bool => in_array($user->role, [UserRole::Admin, UserRole::Manager], true) && $user->banned_at === null);
 
+        // Users section: managers work with partner accounts only. Accounts are matched by phone at sign-in,
+        // so editing a staff account would hand over its role.
+        Gate::define('manage-users', fn (User $user): bool => in_array($user->role, [UserRole::Admin, UserRole::Manager], true) && $user->banned_at === null);
+        Gate::define('manage-user', fn (User $user, User $target): bool => $user->banned_at === null
+            && ($user->role === UserRole::Admin || ($user->role === UserRole::Manager && $target->isPartner())));
+        Gate::define('change-user-role', fn (User $user): bool => $user->role === UserRole::Admin && $user->banned_at === null);
+
+        // «Статус пользователя»: administrators and managers, as in the legacy dashboard.
+        Gate::define('view-rank-report', fn (User $user): bool => in_array($user->role, [UserRole::Admin, UserRole::Manager], true) && $user->banned_at === null);
+
+        // Shop orders: administrators and storekeepers.
+        Gate::define('manage-orders', fn (User $user): bool => in_array($user->role, [UserRole::Admin, UserRole::Storekeeper], true) && $user->banned_at === null);
+
         RateLimiter::for('auth-flows', function (Request $request): Limit {
             $route = $request->route()?->getName();
             $attempts = in_array($route, ['auth.login', 'auth.register.verify', 'auth.password.verify'], true) ? 10 : 5;

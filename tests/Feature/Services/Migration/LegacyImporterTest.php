@@ -57,6 +57,41 @@ class LegacyImporterTest extends TestCase
         $this->assertDatabaseCount('users', 4);
     }
 
+    public function test_legacy_groups_become_roles_in_both_markets(): void
+    {
+        $roles = [1 => 'partner', 3 => 'accountant', 4 => 'manager', 5 => 'storekeeper', 6 => 'admin'];
+        foreach (['UZ', 'KZ'] as $market) {
+            foreach (array_keys($roles) as $group) {
+                $this->legacyUser($market, ['id' => $group, 'key' => (string) (100 + $group), 'group' => $group, 'login' => '99890123450'.$group]);
+            }
+        }
+
+        app(LegacyImporter::class)->run();
+
+        foreach (['UZ', 'KZ'] as $market) {
+            foreach ($roles as $group => $role) {
+                $this->assertDatabaseHas('users', ['market' => $market, 'public_id' => (string) (100 + $group), 'role' => $role]);
+            }
+        }
+        // Only partners take a place in the binary tree.
+        $this->assertSame(['partner'], DB::table('binary_tree_nodes')->join('users', 'users.id', '=', 'binary_tree_nodes.user_id')->distinct()->pluck('role')->all());
+    }
+
+    public function test_an_unknown_legacy_group_stops_the_import(): void
+    {
+        foreach (['UZ', 'KZ'] as $market) {
+            $this->legacyUser($market, ['group' => $market === 'KZ' ? 2 : 1]);
+        }
+
+        try {
+            app(LegacyImporter::class)->run();
+            $this->fail('An unknown legacy group was imported.');
+        } catch (RuntimeException $e) {
+            $this->assertStringContainsString('Unsupported legacy user group: 2', $e->getMessage());
+        }
+        $this->assertDatabaseCount('users', 0);
+    }
+
     #[TestWith(['fractional_key'])]
     #[TestWith(['overflow_key'])]
     #[TestWith(['missing_child'])]

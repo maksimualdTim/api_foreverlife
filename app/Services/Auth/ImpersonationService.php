@@ -7,11 +7,13 @@ namespace App\Services\Auth;
 use App\Enums\UserRole;
 use App\Models\User;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Gate;
 use stdClass;
 
 /**
- * An administrator signs in as a partner with a dedicated token family that
- * records the administrator; leaving it issues the administrator a new pair.
+ * An administrator or a manager signs in as a partner with a dedicated token
+ * family that records them; leaving it issues them a new pair. Managers enter
+ * partner accounts only and cannot move money there.
  */
 final class ImpersonationService
 {
@@ -22,7 +24,15 @@ final class ImpersonationService
         return $this->actor($request) !== null;
     }
 
-    /** The administrator behind the current request, while impersonation is active. */
+    /** Whether the partner's money is out of reach: only administrators may move it. */
+    public function locksFunds(Request $request): bool
+    {
+        $actor = $this->actor($request);
+
+        return $actor !== null && $actor->role !== UserRole::Admin;
+    }
+
+    /** The staff member behind the current request, while impersonation is active. */
     public function actor(Request $request): ?User
     {
         $token = $this->token($request);
@@ -33,7 +43,7 @@ final class ImpersonationService
     /** @return array<string, mixed> The token pair of the impersonated account. */
     public function begin(Request $request, User $admin, User $user): array
     {
-        abort_unless($admin->role === UserRole::Admin && $admin->banned_at === null, 403);
+        abort_unless(Gate::forUser($admin)->allows('manage-user', $user), 403);
         abort_if($this->token($request)?->impersonator_id !== null, 422, 'Impersonation уже активна.');
         abort_if($admin->is($user), 422, 'Нельзя войти в собственный аккаунт.');
 
@@ -42,7 +52,7 @@ final class ImpersonationService
         return $this->tokens->issue($user, impersonatorId: $admin->id);
     }
 
-    /** @return array{0: User, 1: array<string, mixed>} The administrator and a fresh token pair for them. */
+    /** @return array{0: User, 1: array<string, mixed>} The staff member and a fresh token pair for them. */
     public function end(Request $request): array
     {
         $admin = $this->actor($request);

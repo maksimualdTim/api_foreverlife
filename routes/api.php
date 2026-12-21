@@ -136,9 +136,9 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
         Route::get('/balance', [CabinetController::class, 'balance'])->name('office.balance');
         Route::get('/transactions', [CabinetController::class, 'transactions'])->name('office.transactions');
         Route::get('/balance/recipients', [TransferController::class, 'recipients'])->middleware('throttle:60,1')->name('office.recipients');
-        Route::post('/balance/transfers', [TransferController::class, 'store'])->middleware('throttle:10,1')->name('office.transfers.store');
+        Route::post('/balance/transfers', [TransferController::class, 'store'])->middleware(['funds-unlocked', 'throttle:10,1'])->name('office.transfers.store');
         Route::get('/balance/top-ups/quote', [PaymeTopUpController::class, 'quote'])->middleware('throttle:60,1')->name('office.top-ups.quote');
-        Route::post('/balance/top-ups', [PaymeTopUpController::class, 'store'])->middleware('throttle:10,1')->name('office.top-ups.store');
+        Route::post('/balance/top-ups', [PaymeTopUpController::class, 'store'])->middleware(['funds-unlocked', 'throttle:10,1'])->name('office.top-ups.store');
         Route::get('/status', [CabinetController::class, 'status'])->name('office.status');
         Route::get('/orders', [CabinetController::class, 'orders'])->name('office.orders.index');
         Route::get('/orders/{order}', [CabinetController::class, 'order'])->name('office.orders.show');
@@ -177,7 +177,7 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
             Route::get('/favorites', [StorefrontController::class, 'favorites'])->name('favorites');
             Route::post('/favorites', [StorefrontController::class, 'favorite'])->name('favorites.store');
             Route::get('/checkout', [StorefrontController::class, 'checkout'])->name('checkout');
-            Route::post('/checkout', [StorefrontController::class, 'store'])->middleware('throttle:10,1')->name('checkout.store');
+            Route::post('/checkout', [StorefrontController::class, 'store'])->middleware(['funds-unlocked', 'throttle:10,1'])->name('checkout.store');
             Route::get('/checkout/regions/{region}/districts', [StorefrontController::class, 'districts'])->name('checkout.districts');
             Route::get('/orders/{order}/confirmation', [StorefrontController::class, 'confirmation'])->name('confirmation');
             Route::get('/packages/{package:slug}/upgrade', [StorefrontController::class, 'upgrades'])->name('upgrades');
@@ -188,12 +188,6 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
         Route::get('/dashboard', AdminDashboardController::class)->name('dashboard');
         Route::post('/balance/top-ups', [AdminBalanceController::class, 'store'])->middleware('throttle:5,10,admin-top-up|')->name('balance.top-ups.store');
         Route::post('/balance/top-ups/{topUp}/confirm', [AdminBalanceController::class, 'confirm'])->middleware('throttle:20,10,admin-top-up-confirm|')->name('balance.top-ups.confirm');
-
-        Route::get('/users', [AdminUserController::class, 'index'])->name('users.index');
-        Route::patch('/users/{user:public_id}', [AdminUserController::class, 'update'])->name('users.update');
-        Route::post('/users/{user:public_id}/ban', [AdminUserController::class, 'ban'])->name('users.ban');
-        Route::delete('/users/{user:public_id}/ban', [AdminUserController::class, 'unban'])->name('users.unban');
-        Route::post('/users/{user:public_id}/impersonate', [ImpersonationController::class, 'store'])->name('users.impersonate');
 
         Route::apiResource('products', ProductController::class)->whereNumber('product');
         Route::apiResource('categories', CategoryController::class)->parameters(['categories' => 'category'])->whereNumber('category');
@@ -213,17 +207,12 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
         Route::patch('/districts/{district}', [GeographyController::class, 'updateDistrict'])->name('districts.update');
         Route::delete('/districts/{district}', [GeographyController::class, 'deleteDistrict'])->name('districts.destroy');
 
-        Route::get('/orders', [AdminOrderController::class, 'index'])->name('orders.index');
-        Route::get('/orders/{order}', [AdminOrderController::class, 'show'])->name('orders.show');
-        Route::patch('/orders/{order}', [AdminOrderController::class, 'update'])->name('orders.update');
-
         Route::get('/bonuses', [BonusController::class, 'index'])->name('bonuses.index');
 
         Route::prefix('reports')->name('reports.')->group(function (): void {
             Route::get('/statistics', [ReportController::class, 'statistics'])->name('statistics');
             Route::get('/travelers', [ReportController::class, 'travelers'])->name('travelers');
             Route::patch('/travelers/{reward}', [ReportController::class, 'markTrip'])->whereNumber('reward')->name('travelers.update');
-            Route::get('/ranks', [ReportController::class, 'ranks'])->name('ranks');
             Route::get('/packages', [ReportController::class, 'packages'])->name('packages');
             Route::get('/upgrades', [ReportController::class, 'upgrades'])->name('upgrades');
             Route::get('/bonuses/{type}', [ReportController::class, 'bonuses'])->whereIn('type', ['invite', 'cashback', 'step'])->name('bonuses');
@@ -234,6 +223,33 @@ Route::prefix('v1')->middleware(['flow', 'api.context'])->group(function (): voi
         Route::patch('/settings/payments', [PaymentSettingsController::class, 'update'])->name('settings.payments.update');
         Route::get('/settings/maintenance', [OfficeMaintenanceSettingsController::class, 'index'])->name('settings.maintenance');
         Route::patch('/settings/maintenance', [OfficeMaintenanceSettingsController::class, 'update'])->name('settings.maintenance.update');
+    });
+
+    /*
+     * Users: administrators and managers. Managers change partner accounts only and never roles.
+     */
+    Route::middleware(['auth', 'can:manage-users'])->prefix('admin/users')->name('admin.users.')->group(function (): void {
+        Route::get('/', [AdminUserController::class, 'index'])->name('index');
+        Route::middleware('can:manage-user,user')->group(function (): void {
+            Route::patch('/{user:public_id}', [AdminUserController::class, 'update'])->name('update');
+            Route::post('/{user:public_id}/ban', [AdminUserController::class, 'ban'])->name('ban');
+            Route::delete('/{user:public_id}/ban', [AdminUserController::class, 'unban'])->name('unban');
+            Route::post('/{user:public_id}/impersonate', [ImpersonationController::class, 'store'])->name('impersonate');
+        });
+    });
+
+    /*
+     * User statuses: administrators and managers (legacy rule).
+     */
+    Route::get('/admin/reports/ranks', [ReportController::class, 'ranks'])->middleware(['auth', 'can:view-rank-report'])->name('admin.reports.ranks');
+
+    /*
+     * Shop orders: administrators and storekeepers.
+     */
+    Route::middleware(['auth', 'can:manage-orders'])->prefix('admin/orders')->name('admin.orders.')->group(function (): void {
+        Route::get('/', [AdminOrderController::class, 'index'])->name('index');
+        Route::get('/{order}', [AdminOrderController::class, 'show'])->name('show');
+        Route::patch('/{order}', [AdminOrderController::class, 'update'])->name('update');
     });
 
     /*

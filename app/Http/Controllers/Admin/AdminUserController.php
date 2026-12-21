@@ -257,7 +257,7 @@ final class AdminUserController extends Controller
 
             'phone' => $data['phone'],
 
-            'role' => $data['role'],
+            'role' => $data['role'] ?? $user->role,
         ])->save();
 
         return response()->json(['status' => 'updated']);

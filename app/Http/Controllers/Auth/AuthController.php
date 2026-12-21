@@ -38,6 +38,7 @@ final class AuthController extends Controller
             'cartCount' => $user === null ? 0 : (int) CartItem::query()->where('user_id', $user->id)->sum('quantity'),
             'impersonation' => [
                 'active' => $impersonating,
+                'fundsLocked' => $impersonating && $impersonation->locksFunds($request),
                 'user' => $impersonating ? ['publicId' => $user->public_id, 'firstName' => $user->first_name, 'lastName' => $user->last_name] : null,
             ],
         ];
