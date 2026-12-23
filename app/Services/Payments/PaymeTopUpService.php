@@ -34,6 +34,9 @@ class PaymeTopUpService
 
     private const TRANSACTION_TIMEOUT_MS = 43_200_000;
 
+    /** An order fixes the exchange rate, so a payment can be started only within this time. */
+    public const ORDER_LIFETIME_MINUTES = 60;
+
     public function __construct(
         private readonly TopUpQuoteService $quotes,
         private readonly PaymentAmountCalculator $amounts,
@@ -95,6 +98,8 @@ class PaymeTopUpService
         if ($order->status !== 'pending') {
             throw $this->protocolError(-31008, 'The order is no longer available for payment.');
         }
+
+        $this->assertNotExpired($order);
 
         if ($order->paymeTransactions()->where('state', self::STATE_CREATED)->exists()) {
             throw $this->protocolError(-31008, 'The order already has an active Payme transaction.');
@@ -168,6 +173,8 @@ class PaymeTopUpService
             if ($order->status !== 'pending') {
                 throw $this->protocolError(-31008, 'The order is no longer available for payment.');
             }
+
+            $this->assertNotExpired($order);
 
             $activeTransaction = PaymeTransaction::query()
                 ->where('payme_order_id', $order->id)
@@ -454,6 +461,18 @@ class PaymeTopUpService
         return ['transactions' => $transactions];
     }
 
+    private function assertNotExpired(PaymeOrder $order): void
+    {
+        if ($order->created_at->addMinutes(self::ORDER_LIFETIME_MINUTES)->isPast()) {
+            throw $this->protocolError(-31008, [
+                'ru' => 'Срок оплаты заказа истёк. Создайте новое пополнение.',
+                'uz' => 'Buyurtmani to‘lash muddati tugagan. Yangi to‘ldirish yarating.',
+                'en' => 'The order has expired. Create a new top-up.',
+            ]);
+        }
+    }
+
+    /** Takes the credited amount back; refused once the partner has spent it, so a refund never leaves a debt. */
     private function reverseTopUp(PaymeOrder $order, CarbonImmutable $now): void
     {
         $user = User::query()->whereKey($order->user_id)->lockForUpdate()->firstOrFail();
@@ -463,6 +482,14 @@ class PaymeTopUpService
             ->lockForUpdate()
             ->firstOrFail();
         $credit = BigDecimal::of((string) ($order->credited_usd ?? $order->amount_usd))->toScale(2, RoundingMode::Unnecessary);
+        $balance = BigDecimal::of((string) $user->balance)->toScale(2, RoundingMode::Unnecessary);
+        if ($balance->isLessThan($credit)) {
+            throw $this->protocolError(-31007, [
+                'ru' => 'Заказ выполнен. Невозможно отменить транзакцию: средства уже использованы.',
+                'uz' => 'Buyurtma bajarilgan. Tranzaksiyani bekor qilib bo‘lmaydi: mablag‘ allaqachon ishlatilgan.',
+                'en' => 'The order is completed. The transaction cannot be cancelled: the funds have already been used.',
+            ]);
+        }
         $topUpTransaction = LedgerTransaction::query()->findOrFail($order->ledger_transaction_id);
         $reversal = LedgerTransaction::query()->create([
             'public_id' => (string) Str::ulid(),
@@ -496,7 +523,6 @@ class PaymeTopUpService
             'metadata' => ['paymeOrderId' => $order->id],
         ]);
 
-        $balance = BigDecimal::of((string) $user->balance)->toScale(2, RoundingMode::Unnecessary);
         DB::table('users')->where('id', $user->id)->update([
             'balance' => (string) $balance->minus($credit),
             'updated_at' => $now,

@@ -278,6 +278,57 @@ final class PaymeTopUpTest extends TestCase
         Queue::assertPushed(SendPaymeTopUpTelegramNotification::class, 1);
     }
 
+    public function test_a_completed_top_up_cannot_be_cancelled_once_the_money_is_spent(): void
+    {
+        Queue::fake([SendPaymeTopUpTelegramNotification::class]);
+        $user = $this->partner('+998 90 123 45 67');
+        $order = app(PaymeTopUpService::class)->createOrder($user, '100.00');
+        $paymeId = '823456789012345678901234';
+        $this->createPaymeTransaction($order, $paymeId);
+        $this->merchant('PerformTransaction', ['id' => $paymeId])->assertJsonPath('result.state', 2);
+        $user->forceFill(['balance' => '99.99'])->save();
+
+        $this->merchant('CancelTransaction', ['id' => $paymeId, 'reason' => 5])->assertOk()
+            ->assertJsonPath('error.code', -31007)
+            ->assertJsonPath('error.message.ru', 'Заказ выполнен. Невозможно отменить транзакцию: средства уже использованы.');
+
+        $this->merchant('CheckTransaction', ['id' => $paymeId])->assertJsonPath('result.state', 2)->assertJsonPath('result.reason', null);
+        $this->assertSame('99.99', $user->fresh()->balance);
+        $this->assertSame('paid', $order->fresh()->status);
+        $this->assertDatabaseCount('ledger_transactions', 1);
+        $this->assertDatabaseCount('notifications', 1);
+    }
+
+    public function test_an_order_can_be_paid_only_within_an_hour(): void
+    {
+        $this->freezeSecond();
+        $user = $this->partner('+998 90 123 45 67');
+        $order = app(PaymeTopUpService::class)->createOrder($user, '5.00');
+        $account = ['amount' => $order->payment_amount_minor, 'account' => ['order_id' => $order->public_id]];
+
+        $this->travel(60)->minutes();
+        $this->merchant('CheckPerformTransaction', $account)->assertJsonPath('result.allow', true);
+
+        $this->travel(1)->seconds();
+        $this->merchant('CheckPerformTransaction', $account)->assertOk()->assertJsonPath('error.code', -31008)
+            ->assertJsonPath('error.message.ru', 'Срок оплаты заказа истёк. Создайте новое пополнение.');
+        $this->merchant('CreateTransaction', ['id' => '923456789012345678901234', 'time' => now()->getTimestampMs(), ...$account])->assertJsonPath('error.code', -31008);
+        $this->assertDatabaseCount('payme_transactions', 0);
+    }
+
+    public function test_a_payment_started_within_the_hour_can_be_completed_later(): void
+    {
+        Queue::fake([SendPaymeTopUpTelegramNotification::class]);
+        $user = $this->partner('+998 90 123 45 67');
+        $order = app(PaymeTopUpService::class)->createOrder($user, '5.00');
+        $this->travel(59)->minutes();
+        $this->createPaymeTransaction($order, 'a23456789012345678901234');
+        $this->travel(5)->minutes();
+
+        $this->merchant('PerformTransaction', ['id' => 'a23456789012345678901234'])->assertJsonPath('result.state', 2);
+        $this->assertSame('5.00', $user->fresh()->balance);
+    }
+
     public function test_expired_payme_transaction_is_cancelled_without_crediting_balance(): void
     {
         Queue::fake([SendPaymeTopUpTelegramNotification::class]);
