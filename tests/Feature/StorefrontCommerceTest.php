@@ -29,7 +29,7 @@ final class StorefrontCommerceTest extends TestCase
     use InteractsWithApi;
     use LazilyRefreshDatabase;
 
-    private function product(int $pv = 40, string $price = '45.00', int $stock = 10): Product
+    private function product(int|string $pv = 40, string $price = '45.00', int $stock = 10): Product
     {
         return Product::factory()->has(ProductRegion::factory()->state(['region' => 'uz', 'pv' => $pv, 'price' => $price, 'stock' => $stock]), 'regions')->create();
     }
@@ -89,6 +89,21 @@ final class StorefrontCommerceTest extends TestCase
         $this->api('POST', '/ru/shopping/intent', ['action' => 'cart', 'type' => 'product_purchase', 'product_id' => 999999])
             ->assertUnprocessable()->assertJsonValidationErrors('product_id');
         $this->assertNull($this->flowState('shopping.intent'));
+    }
+
+    public function test_checkout_keeps_fractional_product_points(): void
+    {
+        Http::preventStrayRequests();
+        $user = User::factory()->create(['balance' => '1000']);
+        $product = $this->product(pv: '12.35');
+        $this->actingAs($user)->postJson('/api/v1/ru/cart', ['type' => 'product_purchase', 'product_id' => $product->id, 'quantity' => 3]);
+
+        $this->postJson('/api/v1/ru/checkout', [...$this->checkoutData(), 'wallet' => 'regular_balance'])->assertSuccessful();
+
+        $order = Order::with('items')->sole();
+        $this->assertSame('37.05', $order->pv);
+        $this->assertSame('12.35', $order->items->sole()->pv);
+        $this->assertSame('37.05', DB::table('pv_events')->sole()->amount);
     }
 
     #[TestWith(['regular_balance', '910.00', '1000.00', '80.00', 1])]

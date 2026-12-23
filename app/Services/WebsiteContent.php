@@ -33,7 +33,7 @@ final class WebsiteContent
      * Prices stay in conventional units; the page converts them for the visitor's region.
      *
      * @param  list<string>  $slugs
-     * @return list<array{slug: string, url: string, name: string, subtitle: string, category: string, image: array<string, mixed>|null, offers: array<string, array{price: string, pv: int, stock: int}>}>
+     * @return list<array{slug: string, url: string, name: string, subtitle: string, category: string, image: array<string, mixed>|null, offers: array<string, array{price: string, pv: string, stock: int}>}>
      */
     public function productCards(string $locale, array $slugs): array
     {
@@ -50,7 +50,7 @@ final class WebsiteContent
             $offers = [];
             foreach ($product->regions as $offer) {
                 if (isset(self::MARKETS[$offer->region])) {
-                    $offers[self::MARKETS[$offer->region]] = ['price' => (string) $offer->price, 'pv' => $offer->pv, 'stock' => $offer->stock];
+                    $offers[self::MARKETS[$offer->region]] = ['price' => (string) $offer->price, 'pv' => (string) $offer->pv, 'stock' => $offer->stock];
                 }
             }
 

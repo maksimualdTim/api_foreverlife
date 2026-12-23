@@ -31,7 +31,7 @@ final class ProductTest extends TestCase
         $this->getJson('/api/v1/admin/products/'.$product->id)
             ->assertOk()
             ->assertJsonPath('product.slug', $product->slug)
-            ->assertJsonPath('product.regions.uz', ['price' => '120000.00', 'pv' => 10, 'stock' => 5]);
+            ->assertJsonPath('product.regions.uz', ['price' => '120000.00', 'pv' => '10.00', 'stock' => 5]);
     }
 
     public static function adminEndpoints(): array
@@ -89,7 +89,7 @@ final class ProductTest extends TestCase
             $this->assertSame('Product '.$locale, $product->translations[$locale]['name']);
             $this->assertSame('<p><strong>Care</strong></p>', $product->translations[$locale]['short_description']);
         }
-        $this->assertDatabaseHas('product_regions', ['product_id' => $product->id, 'region' => 'uz', 'price' => '120000.50', 'pv' => 12, 'stock' => 0]);
+        $this->assertDatabaseHas('product_regions', ['product_id' => $product->id, 'region' => 'uz', 'price' => '120000.50', 'pv' => '12.75', 'stock' => 0]);
         $this->assertDatabaseHas('product_regions', ['product_id' => $product->id, 'region' => 'kk', 'price' => '5000.25', 'pv' => 9, 'stock' => 7]);
         Storage::disk('public')->assertExists($product->gallery[0]['path']);
     }
@@ -160,7 +160,8 @@ final class ProductTest extends TestCase
             'too precise price' => ['regions.kk.price', '1.234'],
             'oversized price' => ['regions.uz.price', '1000000000000'],
             'negative pv' => ['regions.kk.pv', -1],
-            'fractional pv' => ['regions.uz.pv', '1.5'],
+            'too precise pv' => ['regions.uz.pv', '1.234'],
+            'oversized pv' => ['regions.uz.pv', '1000000000000'],
             'negative stock' => ['regions.uz.stock', -1],
             'fractional stock' => ['regions.kk.stock', '0.5'],
             'oversized stock' => ['regions.uz.stock', '2147483648'],
@@ -245,7 +246,7 @@ final class ProductTest extends TestCase
             ->assertJsonPath('product.name', 'Product kk')
             ->assertJsonPath('region.code', 'UZ')
             ->assertJsonPath('product.price', '1452006050.00')
-            ->assertJsonPath('product.points', '12')
+            ->assertJsonPath('product.points', '12.75')
             ->assertJsonPath('product.inStock', false);
         $this->withHeader('X-Locale', 'uz')->getJson('/api/v1/catalog/products?category=cosmetics')->assertOk()
             ->assertJsonPath('products.data.0.name', 'Product uz')
@@ -255,7 +256,7 @@ final class ProductTest extends TestCase
         auth()->forgetGuards();
         $this->withHeaders(['X-Locale' => 'kk', 'X-Region' => 'KZ'])->getJson('/api/v1/catalog/products/silk-face')->assertOk()
             ->assertJsonPath('product.price', '2450122.50')
-            ->assertJsonPath('product.points', '9')
+            ->assertJsonPath('product.points', '9.00')
             ->assertJsonPath('product.inStock', true);
     }
 
@@ -270,7 +271,7 @@ final class ProductTest extends TestCase
 
         $updated->assertOk()
             ->assertJsonPath('product.price', '1197900000.00')
-            ->assertJsonPath('product.points', '25')
+            ->assertJsonPath('product.points', '25.00')
             ->assertJsonPath('product.inStock', true);
     }
 
@@ -310,7 +311,7 @@ final class ProductTest extends TestCase
             'category_id' => ProductCategory::query()->where('slug', 'cosmetics')->value('id'),
             'sku' => 'SKU-1',
             'translations' => $translations,
-            'regions' => ['uz' => ['price' => '120000.50', 'pv' => 12, 'stock' => 0], 'kk' => ['price' => '5000.25', 'pv' => 9, 'stock' => 7]],
+            'regions' => ['uz' => ['price' => '120000.50', 'pv' => '12.75', 'stock' => 0], 'kk' => ['price' => '5000.25', 'pv' => 9, 'stock' => 7]],
             'gallery' => [],
             'images' => [UploadedFile::fake()->image('product.jpg', 640, 800)],
         ];

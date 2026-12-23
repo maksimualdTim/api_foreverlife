@@ -52,10 +52,10 @@ class SaveProductRequest extends FormRequest
         }
         foreach (['kk', 'uz'] as $region) {
             $rules['regions.'.$region] = ['required', 'array:price,pv,stock'];
-            $rules['regions.'.$region.'.price'] = ['required', 'numeric', 'min:0', 'max:999999999999.99', 'decimal:0,2'];
-            foreach (['pv', 'stock'] as $field) {
-                $rules['regions.'.$region.'.'.$field] = ['required', 'integer', 'min:0', 'max:2147483647'];
+            foreach (['price', 'pv'] as $field) {
+                $rules['regions.'.$region.'.'.$field] = ['required', 'numeric', 'min:0', 'max:999999999999.99', 'decimal:0,2'];
             }
+            $rules['regions.'.$region.'.stock'] = ['required', 'integer', 'min:0', 'max:2147483647'];
         }
 
         return $rules;

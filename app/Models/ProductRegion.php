@@ -16,7 +16,7 @@ class ProductRegion extends Model
 
     protected function casts(): array
     {
-        return ['price' => 'decimal:2', 'pv' => 'integer', 'stock' => 'integer'];
+        return ['price' => 'decimal:2', 'pv' => 'decimal:2', 'stock' => 'integer'];
     }
 
     public function product(): BelongsTo

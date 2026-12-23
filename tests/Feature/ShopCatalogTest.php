@@ -71,7 +71,7 @@ final class ShopCatalogTest extends TestCase
             ->assertJsonCount(12, 'products.data')
             ->assertJsonPath('products.data.0.name', 'Aroma 1 ru')
             ->assertJsonPath('products.data.0.price', '100000.00')
-            ->assertJsonPath('products.data.0.points', '5');
+            ->assertJsonPath('products.data.0.points', '5.00');
         $cursor = $first->json('products.next_cursor');
         $this->assertIsString($cursor);
 
@@ -113,16 +113,16 @@ final class ShopCatalogTest extends TestCase
     public function test_prices_and_points_follow_the_guest_region_header_and_the_partner_phone(): void
     {
         $product = $this->product(ProductCategory::query()->where('slug', 'cosmetics')->sole(), 'Serum', [
-            'uz' => ['price' => '12.34', 'pv' => 7, 'stock' => 2], 'kk' => ['price' => '2.00', 'pv' => 3, 'stock' => 0]]);
+            'uz' => ['price' => '12.34', 'pv' => '7.25', 'stock' => 2], 'kk' => ['price' => '2.00', 'pv' => 3, 'stock' => 0]]);
 
         $this->getJson('/api/v1/catalog/products/'.$product->slug)->assertOk()
             ->assertJsonPath('product.price', '123400.00')
-            ->assertJsonPath('product.points', '7')
+            ->assertJsonPath('product.points', '7.25')
             ->assertJsonPath('product.inStock', true)
             ->assertJsonPath('region.code', 'UZ');
         $this->withHeader('X-Region', 'KZ')->getJson('/api/v1/catalog/products/'.$product->slug)->assertOk()
             ->assertJsonPath('product.price', '1000.00')
-            ->assertJsonPath('product.points', '3')
+            ->assertJsonPath('product.points', '3.00')
             ->assertJsonPath('product.inStock', false)
             ->assertJsonPath('region.currency', 'KZT');
         $partner = User::factory()->create(['phone' => '+7 701 234 56 78', 'market' => 'UZ']);
