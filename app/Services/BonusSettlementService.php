@@ -23,7 +23,7 @@ use RuntimeException;
 use Throwable;
 
 /**
- * Scheduled bonus accrual: the step (binary) and invite bonuses on the 1st, 8th, 16th and 24th of every month, and
+ * Scheduled bonus accrual: the step (binary) and Hamkor (stored as "invite") bonuses on the 1st, 8th, 16th and 24th of every month, and
  * the gift bonus (cashback) and the pool bonus only on the 8th, for the 8th-to-8th window that just ended.
  */
 final class BonusSettlementService
@@ -205,7 +205,7 @@ final class BonusSettlementService
                 $payout = BonusPayout::create(['activity_period_id' => $run->activity_period_id, 'bonus_settlement_id' => $run->id, 'user_id' => $user->id, 'type' => $type,
                     'amount' => $amount, 'ledger_transaction_id' => $posting->id, 'calculation' => ['run_at' => $run->run_at->toISOString(), 'lines' => $calculation]]);
                 Notification::create(['user_id' => $user->id, 'type' => $type.'_bonus_credited', 'title' => 'Начислен бонус',
-                    'message' => sprintf('%s: %s у.е.', ['cashback' => 'Кэшбэк', 'invite' => 'Инвайт', 'binary' => 'Бинар', 'pool' => 'Pool-бонус'][$type], $amount),
+                    'message' => sprintf('%s: %s у.е.', ['cashback' => 'Кэшбэк', 'invite' => 'Hamkor бонус', 'binary' => 'Бинар', 'pool' => 'Pool-бонус'][$type], $amount),
                     'data' => ['payout_id' => $payout->id, 'wallet' => $wallet->value, 'url' => '/office/balance'], 'created_at' => now()]);
             }, attempts: 3);
         }

@@ -14,7 +14,7 @@ final class SettleBonuses extends Command
 {
     protected $signature = 'bonuses:settle {--date= : Accrual date YYYY-MM-DD on the 1st, 8th, 16th or 24th; defaults to the latest one}';
 
-    protected $description = 'Accrue the scheduled bonuses (step and invite on the 1st, 8th, 16th and 24th; gift on the 8th) and leave maintenance enabled for review';
+    protected $description = 'Accrue the scheduled bonuses (step and Hamkor on the 1st, 8th, 16th and 24th; gift on the 8th) and leave maintenance enabled for review';
 
     public function handle(BonusSettlementService $settlements): int
     {

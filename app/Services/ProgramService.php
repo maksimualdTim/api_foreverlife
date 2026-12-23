@@ -20,6 +20,19 @@ final class ProgramService
 {
     public const START_PROGRAM_PV = '25';
 
+    /*
+     * Packages are stored as letters:
+     *   A — Start
+     *   B — Pro
+     *   C — Elite
+     */
+
+    /** @var array<string, string> Step (binary) bonus rate (%) by the recipient's package. */
+    private const STEP_RATES = ['A' => '8', 'B' => '12', 'C' => '12'];
+
+    /** @var array<string, string> Hamkor bonus rate (%) by the sponsor's package. */
+    private const HAMKOR_RATES = ['A' => '8', 'B' => '10', 'C' => '10'];
+
     public function __construct(private readonly ActivityPeriodService $periods) {}
 
     /** Query bindings carry no offset, so moments are always compared in UTC. */
@@ -28,9 +41,16 @@ final class ProgramService
         return CarbonImmutable::instance($at)->utc();
     }
 
-    public static function rate(?string $program): string
+    /** @param 'A'|'B'|'C' $program */
+    public static function stepRate(string $program): string
     {
-        return in_array($program, ['B', 'C'], true) ? '12' : '8';
+        return self::STEP_RATES[$program];
+    }
+
+    /** @param 'A'|'B'|'C' $program */
+    public static function hamkorRate(string $program): string
+    {
+        return self::HAMKOR_RATES[$program];
     }
 
     /**

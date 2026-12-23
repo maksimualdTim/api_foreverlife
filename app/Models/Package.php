@@ -15,7 +15,7 @@ final class Package extends Model
 {
     use HasFactory;
 
-    /** Shop programs: code => program letter (PRO = B, ELITE = C). */
+    /** Shop programs: code => program letter (A — Start, B — Pro, C — Elite; Start is not sold as a package). */
     public const PROGRAMS = ['pro' => 'B', 'elite' => 'C'];
 
     protected $guarded = [];

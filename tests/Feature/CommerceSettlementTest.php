@@ -67,12 +67,13 @@ final class CommerceSettlementTest extends TestCase
         $this->assertSame($expected, $run->totals['total']);
         Http::assertSentCount(2);
         Http::assertSent(fn (Request $request): bool => str_contains($request['text'], 'Время: 08.10.2026 00:00 (Tashkent)'));
-        Http::assertSent(fn (Request $request): bool => str_contains($request['text'], '• Кэшбэк (сумма): '.$expected.' у.е.') && str_contains($request['text'], '• Бинар (сумма): 0.00 у.е.') && str_contains($request['text'], '• Инвайт (сумма): 0.00 у.е.') && str_contains($request['text'], '• Итого: '.$expected.' у.е.'));
+        Http::assertSent(fn (Request $request): bool => str_contains($request['text'], '• Кэшбэк (сумма): '.$expected.' у.е.') && str_contains($request['text'], '• Бинар (сумма): 0.00 у.е.') && str_contains($request['text'], '• Hamkor (сумма): 0.00 у.е.') && str_contains($request['text'], '• Итого: '.$expected.' у.е.'));
     }
 
+    /** Step on 250 PV (8% for Start, 12% for Pro and Elite) and Hamkor on two 250 PV packages (8% and 10%). */
     #[TestWith(['A', '60.00'])]
-    #[TestWith(['B', '90.00'])]
-    #[TestWith(['C', '90.00'])]
+    #[TestWith(['B', '80.00'])]
+    #[TestWith(['C', '80.00'])]
     public function test_real_sponsorship_and_tree_use_effective_program_rates_and_regular_destination(string $program, string $regular): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-09-14', 'Asia/Tashkent'));

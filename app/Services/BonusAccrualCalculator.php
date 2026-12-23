@@ -37,7 +37,7 @@ final class BonusAccrualCalculator
                 continue;
             }
             $volumes = $this->stepVolumes($row);
-            $rate = ProgramService::rate($program->program);
+            $rate = ProgramService::stepRate($program->program);
             $amount = $this->percentage($volumes['volume'], $rate);
             if (BigDecimal::of($amount)->isPositive()) {
                 $lines[(int) $row->user_id] = [...$volumes, 'program' => $program->program, 'rate' => $rate, 'amount' => $amount];
@@ -63,7 +63,7 @@ final class BonusAccrualCalculator
     }
 
     /**
-     * Invite bonus: once per referral, on the referral's first Pro (B) or Elite (C) package purchase, at the sponsor's rate
+     * Hamkor bonus (stored as "invite"): once per referral, on the referral's first Pro (B) or Elite (C) package purchase, at the sponsor's rate
      * on the package PV. Paid only when the sponsor had an active program both at the moment of that purchase and on the
      * accrual date that follows it; otherwise the bonus is lost.
      *
@@ -82,7 +82,7 @@ final class BonusAccrualCalculator
                     WHERE first_order.user_id = u.id AND first_order.wallet = 'regular_balance' AND first_order.legacy_id IS NULL
                     AND first_item.type = 'package_purchase' AND first_item.snapshot->>'program' IN ('B', 'C'))
                 SQL)
-            // A partner who bought a package in the legacy system already earned their sponsor the invite bonus.
+            // A partner who bought a package in the legacy system already earned their sponsor the Hamkor bonus.
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('orders as legacy')->whereColumn('legacy.user_id', 'u.id')->whereNotNull('legacy.legacy_id'))
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('bonus_accruals as accrual')->whereColumn('accrual.order_item_id', 'item.id')->where('accrual.type', 'invite'))
             ->orderBy('item.id')
@@ -95,7 +95,7 @@ final class BonusAccrualCalculator
             if ($program === null || $this->programs->activeProgram((int) $row->sponsor_id, $this->accrualAfter($purchasedAt)->min($until)) === null) {
                 continue;
             }
-            $rate = ProgramService::rate($program->program);
+            $rate = ProgramService::hamkorRate($program->program);
             $amount = $this->percentage($row->pv, $rate);
             if (BigDecimal::of($amount)->isPositive()) {
                 $lines[] = ['sponsor_id' => (int) $row->sponsor_id, 'referral_id' => (int) $row->referral_id, 'order_item_id' => (int) $row->order_item_id,

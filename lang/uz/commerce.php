@@ -100,7 +100,7 @@ return [
     'expected' => 'Kutilayotgan bonuslar',
     'expectedRule' => 'Joriy davr prognozi. Hisoblash davr yopilgach 8-kuni amalga oshadi.',
     'cashback' => 'Keshbek',
-    'invite' => 'Taklif bonusi',
+    'invite' => 'Hamkor bonus',
     'binary' => 'Binar',
     'wallets' => 'Balanslar',
     'rank' => 'Daraja',

@@ -97,7 +97,7 @@ final class OutboxService
                     }
                     $seconds = max(0, $run->completed_at->getTimestamp() - $run->started_at->getTimestamp());
                     $totals = $run->totals;
-                    $this->telegram->send(sprintf("✅ Начисления бонусов завершены (%s)\n\n• Кэшбэк (сумма): %s у.е.\n• Бинар (сумма): %s у.е.\n• Инвайт (сумма): %s у.е.\n• Pool (сумма): %s у.е.\n• Итого: %s у.е.\n\nДлительность: %dm%02ds\nСайт всё ещё 🔒. Проверьте выборочно и затем разблокируйте.",
+                    $this->telegram->send(sprintf("✅ Начисления бонусов завершены (%s)\n\n• Кэшбэк (сумма): %s у.е.\n• Бинар (сумма): %s у.е.\n• Hamkor (сумма): %s у.е.\n• Pool (сумма): %s у.е.\n• Итого: %s у.е.\n\nДлительность: %dm%02ds\nСайт всё ещё 🔒. Проверьте выборочно и затем разблокируйте.",
                         $run->completed_at->setTimezone(ActivityPeriodService::TIMEZONE)->format('d.m.Y H:i'), $totals['cashback'], $totals['binary'], $totals['invite'], $totals['pool'] ?? '0.00', $totals['total'], intdiv($seconds, 60), $seconds % 60), retry: false);
                 } elseif ($event->type === 'pool_report') {
                     if (OutboxEvent::where('event_key', 'settlement:'.$run->id.':completed')->whereNull('processed_at')->exists()) {

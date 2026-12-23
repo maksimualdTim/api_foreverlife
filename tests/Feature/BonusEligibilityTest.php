@@ -171,7 +171,7 @@ final class BonusEligibilityTest extends TestCase
         $this->stepVolumes($sponsor, '25', '0', '0');
     }
 
-    public function test_a_banned_partner_receives_nothing_and_the_step_and_invite_bonuses_wait_for_the_unban(): void
+    public function test_a_banned_partner_receives_nothing_and_the_step_and_hamkor_bonuses_wait_for_the_unban(): void
     {
         [$root, $left, $right] = $this->tree();
         $this->activate($root, 'B', '2027-10-14');
@@ -191,11 +191,11 @@ final class BonusEligibilityTest extends TestCase
 
         $root->forceFill(['banned_at' => null])->save();
         $this->settle('2026-11-16');
-        // Step 12% of 100 and invite 12% of 250; the cashback of the closed period is not paid later.
-        $this->assertSame(['42.00', '0.00'], [$root->fresh()->balance, $root->fresh()->gift_balance]);
+        // Step 12% of 100 and Hamkor 10% of 250; the cashback of the closed period is not paid later.
+        $this->assertSame(['37.00', '0.00'], [$root->fresh()->balance, $root->fresh()->gift_balance]);
     }
 
-    public function test_the_invite_bonus_is_lost_when_the_sponsor_is_inactive_on_the_next_accrual_date(): void
+    public function test_the_hamkor_bonus_is_lost_when_the_sponsor_is_inactive_on_the_next_accrual_date(): void
     {
         $sponsor = User::factory()->create();
         $referral = User::factory()->create(['sponsor_id' => $sponsor->id]);

@@ -59,7 +59,7 @@ final class TelegramUserNotificationTest extends TestCase
         $user = User::factory()->create(['telegram_user_id' => 888]);
         TelegramSubscriber::query()->create(['telegram_user_id' => 888, 'chat_id' => 888, 'user_id' => $user->id, 'source' => 'bot', 'is_active' => true, 'started_at' => now()]);
 
-        $this->notify($user, 'Начислен бонус', 'Инвайт: 3 у.е.');
+        $this->notify($user, 'Начислен бонус', 'Hamkor бонус: 3 у.е.');
 
         $this->assertFalse(TelegramSubscriber::query()->sole()->is_active);
     }
