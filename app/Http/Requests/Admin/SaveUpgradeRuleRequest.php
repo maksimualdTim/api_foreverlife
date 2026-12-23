@@ -18,7 +18,7 @@ final class SaveUpgradeRuleRequest extends FormRequest
     public function rules(): array
     {
         return ['source_variant_id' => ['required', 'integer', 'exists:package_variants,id', 'different:target_variant_id', Rule::unique('package_upgrade_rules', 'source_variant_id')->where('target_variant_id', $this->integer('target_variant_id'))->where('market', $this->input('market'))->ignore($this->route('rule'))],
-            'target_variant_id' => ['required', 'integer', 'exists:package_variants,id'], 'market' => ['required', 'in:UZ,KZ'], 'is_active' => ['required', 'boolean'],
+            'target_variant_id' => ['required', 'integer', 'exists:package_variants,id'], 'market' => ['required', 'in:UZ,KZ'], 'is_active' => ['required', 'boolean'], 'allows_legacy' => ['sometimes', 'boolean'],
             'products' => ['present', 'array', 'max:100'], 'products.*.product_id' => ['required', 'integer', 'distinct', 'exists:products,id'], 'products.*.quantity' => ['required', 'integer', 'min:1', 'max:10000']];
     }
 

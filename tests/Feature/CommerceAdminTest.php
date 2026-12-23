@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Models\Order;
 use App\Models\Package;
+use App\Models\PackageUpgradeRule;
 use App\Models\PackageVariant;
 use App\Models\Region;
 use App\Models\User;
@@ -59,6 +60,10 @@ final class CommerceAdminTest extends TestCase
         $data = ['source_variant_id' => $source->id, 'target_variant_id' => $target->id, 'market' => 'UZ', 'is_active' => true, 'products' => [['product_id' => $product->id, 'quantity' => 2]]];
         $this->actingAs($admin)->postJson('/api/v1/admin/package-upgrade-rules', $data)->assertSuccessful();
         $this->assertDatabaseHas('package_upgrade_rule_products', ['product_id' => $product->id, 'quantity' => 2]);
+        $rule = PackageUpgradeRule::sole();
+        $this->assertFalse($rule->allows_legacy);
+        $this->patchJson('/api/v1/admin/package-upgrade-rules/'.$rule->id, [...$data, 'allows_legacy' => true])->assertOk()->assertJsonPath('rule.allows_legacy', true);
+        $this->getJson('/api/v1/admin/packages')->assertJsonPath('rules.0.allows_legacy', true);
         $invalid = PackageVariant::factory()->create();
         $this->postJson('/api/v1/admin/package-upgrade-rules', [...$data, 'target_variant_id' => $invalid->id])->assertJsonValidationErrors('target_variant_id');
         $this->actingAs(User::factory()->create())->getJson('/api/v1/admin/packages')->assertForbidden();

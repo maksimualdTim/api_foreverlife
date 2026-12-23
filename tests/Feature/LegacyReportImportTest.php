@@ -6,6 +6,10 @@ namespace Tests\Feature;
 
 use App\Models\LegacyReportEntry;
 use App\Models\Order;
+use App\Models\Package;
+use App\Models\PackageEntitlement;
+use App\Models\PackageUpgradeRule;
+use App\Models\PackageVariant;
 use App\Models\RankReward;
 use App\Models\Region;
 use App\Models\User;
@@ -13,13 +17,16 @@ use App\Models\UserProgram;
 use App\Services\Migration\LegacyReportImporter;
 use App\Services\ProgramService;
 use Carbon\CarbonImmutable;
+use DateTimeInterface;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\Support\CommerceFixtures;
 use Tests\TestCase;
 
 final class LegacyReportImportTest extends TestCase
 {
+    use CommerceFixtures;
     use LazilyRefreshDatabase;
 
     private User $buyer;
@@ -161,6 +168,57 @@ final class LegacyReportImportTest extends TestCase
         $this->assertSame('C', UserProgram::where('user_id', $this->buyer->id)->sole()->program);
     }
 
+    public function test_a_running_legacy_pro_can_be_upgraded_by_the_rules_opened_to_legacy_packages(): void
+    {
+        $this->legacyOrder(50, 3, 1, '2026-11-15 12:00:00');
+        $this->travelTo(CarbonImmutable::parse('2026-12-23 12:00', 'Asia/Tashkent'));
+        $this->assertSame(1, app(LegacyReportImporter::class)->run()['upgrade_entitlements']);
+        $this->assertSame(0, app(LegacyReportImporter::class)->run()['upgrade_entitlements']);
+        $entitlement = PackageEntitlement::sole();
+        $this->assertSame(['2026-11-15 12:00:00', '2027-09-15 12:00:00'], [$this->localTime($entitlement->created_at), $this->localTime($entitlement->expires_at)]);
+
+        $product = $this->product();
+        $pro = PackageVariant::factory()->for(Package::factory()->state(['name' => 'Pro']))->create();
+        $elite = PackageVariant::factory()->for(Package::factory()->state(['name' => 'Elite', 'program' => 'C', 'pv' => '500', 'activity_periods' => 15, 'prices' => ['UZ' => '400.00', 'KZ' => '400.00']]))->create();
+        $rule = PackageUpgradeRule::factory()->create(['source_variant_id' => $pro->id, 'target_variant_id' => $elite->id]);
+        $rule->products()->attach($product, ['quantity' => 1]);
+        $this->buyer->forceFill(['balance' => '1000'])->save();
+        $data = $this->checkoutData();
+        $upgrade = ['type' => 'package_upgrade', 'upgrade_rule_id' => $rule->id, 'entitlement_id' => $entitlement->id];
+        $url = '/api/v1/ru/packages/'.$elite->package->slug.'/upgrade';
+        $this->actingAs($this->buyer)->getJson($url)->assertOk()->assertJsonCount(0, 'options');
+        $this->postJson('/api/v1/ru/cart', $upgrade)->assertJsonValidationErrors('upgrade_rule_id');
+
+        $rule->update(['allows_legacy' => true]);
+        $response = $this->getJson($url)->assertOk()->assertJsonCount(1, 'options')->assertJsonPath('options.0.source', 'Pro')
+            ->assertJsonPath('options.0.unitsTotal', '290.00')->assertJsonPath('options.0.points', '250.00');
+        $this->assertStringNotContainsStringIgnoringCase('legacy', $response->getContent());
+        $this->postJson('/api/v1/ru/cart', $upgrade)->assertSuccessful();
+        $this->postJson('/api/v1/ru/checkout', $data)->assertSuccessful();
+
+        $this->assertSame('710.00', $this->buyer->fresh()->balance);
+        // Elite runs from the original Pro purchase.
+        $this->assertSame('2028-02-15 12:00:00', $this->localTime(UserProgram::where('user_id', $this->buyer->id)->where('program', 'C')->sole()->expires_at));
+        $this->assertDatabaseHas('pv_events', ['user_id' => $this->buyer->id, 'amount' => '250', 'is_upgrade' => true]);
+        $this->getJson($url)->assertJsonCount(0, 'options');
+        // Importing again neither repeats nor undoes the upgrade.
+        $this->assertSame(0, app(LegacyReportImporter::class)->run()['upgrade_entitlements']);
+        $this->assertSame('C', PackageEntitlement::sole()->program);
+    }
+
+    public function test_a_legacy_upgrade_to_elite_or_an_expired_pro_leaves_nothing_to_upgrade(): void
+    {
+        $this->legacyOrder(50, 3, 1, '2026-11-15 12:00:00');
+        $this->travelTo(CarbonImmutable::parse('2026-12-23 12:00', 'Asia/Tashkent'));
+        app(LegacyReportImporter::class)->run();
+        $this->assertDatabaseCount('package_entitlements', 1);
+
+        $this->legacyOrder(51, 5, 2, '2026-12-20 12:00:00');
+        app(LegacyReportImporter::class)->run();
+
+        $this->assertDatabaseCount('package_entitlements', 0);
+    }
+
     public function test_a_discontinued_last_package_grants_no_activity(): void
     {
         $this->legacyOrder(50, 2, 1, '2026-11-15 12:00:00');
@@ -201,9 +259,9 @@ final class LegacyReportImportTest extends TestCase
             'sum' => '300', 'user' => 10, 'ak' => 1, 'hi' => $kind, 'time' => CarbonImmutable::parse($localTime, 'Asia/Tashkent')->getTimestamp()]);
     }
 
-    private function localTime(CarbonImmutable $time): string
+    private function localTime(DateTimeInterface $time): string
     {
-        return $time->setTimezone('Asia/Tashkent')->format('Y-m-d H:i:s');
+        return CarbonImmutable::instance($time)->setTimezone('Asia/Tashkent')->format('Y-m-d H:i:s');
     }
 
     public function test_a_dry_run_saves_nothing(): void

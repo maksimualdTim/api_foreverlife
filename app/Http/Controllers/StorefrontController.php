@@ -187,7 +187,8 @@ final class StorefrontController extends Controller
         $entitlements = PackageEntitlement::with('variant.package', 'startPeriod')->where('user_id', $request->user()->id)->where('program', 'B')->whereNull('upgrade_item_id')->where('expires_at', '>', now())->get();
         $options = [];
         foreach ($entitlements as $entitlement) {
-            $rules = PackageUpgradeRule::with('products', 'targetVariant.package', 'sourceVariant.package')->where('source_variant_id', $entitlement->package_variant_id)
+            $rules = PackageUpgradeRule::with('products', 'targetVariant.package', 'sourceVariant.package')
+                ->when($entitlement->isLegacy(), fn ($query) => $query->where('allows_legacy', true), fn ($query) => $query->where('source_variant_id', $entitlement->package_variant_id))
                 ->where('market', $request->user()->shoppingMarket())->where('is_active', true)->whereHas('targetVariant', fn ($query) => $query->where('is_active', true)->where('package_id', $package->id))->get();
             foreach ($rules as $rule) {
                 try {

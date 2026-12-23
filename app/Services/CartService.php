@@ -87,13 +87,19 @@ final class CartService
         $entitlement = PackageEntitlement::with('startPeriod')->where('user_id', $user->id)->when($lock, fn ($query) => $query->lockForUpdate())->findOrFail($entitlementId);
         $purchasedAt ??= CarbonImmutable::now();
         if ($entitlement->program !== 'B' || $entitlement->upgrade_item_id !== null || $entitlement->expires_at->lessThanOrEqualTo($purchasedAt)
-            || $entitlement->package_variant_id !== $rule->source_variant_id || $rule->sourceVariant->package->program !== 'B'
+            || ! $this->ruleCovers($rule, $entitlement) || $rule->sourceVariant->package->program !== 'B'
             || $rule->targetVariant->package->program !== 'C' || ! $rule->targetVariant->is_active || ! $rule->targetVariant->package->is_active
             || $this->periods->programExpiration($entitlement->created_at, $rule->targetVariant->package->activity_periods)->lessThanOrEqualTo($purchasedAt)) {
             $this->invalid('upgrade_rule_id', 'upgradeInvalid');
         }
 
         return [$rule, $entitlement];
+    }
+
+    /** A Pro package from the legacy system has no variant: it follows the rules opened to legacy packages. */
+    private function ruleCovers(PackageUpgradeRule $rule, PackageEntitlement $entitlement): bool
+    {
+        return $entitlement->isLegacy() ? $rule->allows_legacy : $entitlement->package_variant_id === $rule->source_variant_id;
     }
 
     /** @return Collection<int, CartItem> */
@@ -161,9 +167,10 @@ final class CartService
                             $this->invalid('items', 'packageUnavailable');
                         }
                         $price = BigDecimal::of($variant->package->prices[$user->shoppingMarket()] ?? '0')->minus($source->prices[$user->shoppingMarket()]);
-                        $unitPv = BigDecimal::of($variant->package->pv)->minus($entitlement->configuration['pv']);
+                        $configuration = $entitlement->isLegacy() ? ['program' => $source->program, 'name' => $source->name, 'pv' => $source->pv] : $entitlement->configuration;
+                        $unitPv = BigDecimal::of($variant->package->pv)->minus($configuration['pv']);
                         $composition = $rule->products->mapWithKeys(fn ($product): array => [$product->id => (int) $product->pivot->quantity])->all();
-                        $snapshot = ['source' => $entitlement->configuration, 'source_price' => $source->prices[$user->shoppingMarket()], 'source_variant_id' => $rule->source_variant_id,
+                        $snapshot = ['source' => $configuration, 'source_price' => $source->prices[$user->shoppingMarket()], 'source_variant_id' => $rule->source_variant_id,
                             'pricing_rule' => 'current_catalog', 'rule_id' => $rule->id, 'entitlement_id' => $entitlement->id,
                             'original_start' => $entitlement->created_at->toISOString(), 'previous_expiration' => $entitlement->expires_at->toISOString()];
                     } else {

@@ -19,6 +19,12 @@ final class PackageEntitlement extends Model
         return ['expires_at' => 'immutable_datetime', 'configuration' => 'array', 'activity_periods' => 'integer'];
     }
 
+    /** Imported from the legacy system, where the package had no variant of the new catalog. */
+    public function isLegacy(): bool
+    {
+        return $this->package_variant_id === null;
+    }
+
     public function startPeriod(): BelongsTo
     {
         return $this->belongsTo(ActivityPeriod::class, 'start_period_id');

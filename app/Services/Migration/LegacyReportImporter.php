@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Services\Migration;
 
 use App\Models\Order;
+use App\Models\PackageEntitlement;
 use App\Models\RankReward;
 use App\Models\UserProgram;
 use App\Services\ActivityPeriodService;
@@ -24,10 +25,12 @@ use Throwable;
  * Imports the legacy data behind the admin reports (idempotent, re-runnable):
  *
  * - `za` package purchases and upgrades → order history (no activity period,
- *   no PV, no entitlement), so a referral who already bought in the legacy
+ *   no PV), so a referral who already bought in the legacy
  *   system no longer earns their sponsor the invite bonus again;
  * - the last of those orders per user → user_programs, so the user stays
  *   active for the package's number of months from that purchase or upgrade;
+ *   a running Pro also gets a package_entitlement without a variant, so it can
+ *   be upgraded by the rules opened to legacy packages in the admin panel;
  * - `sa` travel and car (auto) bonuses → rank_rewards;
  * - the `users.gift_received` mark → users, so a gift is not handed out twice;
  * - hamkor (invite) and step bonuses, card top-ups and the turnover that is
@@ -78,7 +81,7 @@ final class LegacyReportImporter
         if ($logger !== null) {
             $this->logger = Closure::fromCallable($logger);
         }
-        $this->report = ['orders' => 0, 'orders_updated' => 0, 'programs' => 0, 'programs_updated' => 0, 'programs_skipped' => 0, 'rank_rewards' => 0, 'rank_rewards_updated' => 0, 'gifts' => 0, 'invite' => 0, 'step' => 0, 'card_topup' => 0, 'turnover' => 0, 'already_imported' => 0, 'unmapped' => 0];
+        $this->report = ['orders' => 0, 'orders_updated' => 0, 'programs' => 0, 'programs_updated' => 0, 'programs_skipped' => 0, 'upgrade_entitlements' => 0, 'rank_rewards' => 0, 'rank_rewards_updated' => 0, 'gifts' => 0, 'invite' => 0, 'step' => 0, 'card_topup' => 0, 'turnover' => 0, 'already_imported' => 0, 'unmapped' => 0];
         if ($dryRun) {
             DB::beginTransaction();
         }
@@ -197,7 +200,35 @@ final class LegacyReportImporter
                         $userProgram->save();
                     }
                 }
+                $this->syncUpgradeEntitlements($packages);
             });
+        }
+    }
+
+    /**
+     * Lets partners whose last legacy package is a running Pro upgrade it; entitlements already used are never touched.
+     *
+     * @param  Collection<int, object{user_id: int, created_at: string, order_item_id: int, legacy_package_id: int}>  $packages
+     */
+    private function syncUpgradeEntitlements(Collection $packages): void
+    {
+        $upgradable = [];
+        foreach ($packages as $package) {
+            $program = self::PACKAGE_PROGRAMS[$package->legacy_package_id] ?? null;
+            $startedAt = CarbonImmutable::parse($package->created_at)->utc();
+            if (($program['program'] ?? null) === 'B' && $this->periods->programExpiration($startedAt, $program['months'])->isFuture()) {
+                $upgradable[$package->order_item_id] = ['user_id' => $package->user_id, 'program' => 'B', 'activity_periods' => $program['months'],
+                    'expires_at' => $this->periods->programExpiration($startedAt, $program['months']), 'configuration' => ['legacy' => true, 'program' => 'B'], 'created_at' => $startedAt];
+            }
+        }
+        PackageEntitlement::whereIn('user_id', $packages->pluck('user_id'))->whereNull('package_variant_id')->whereNull('upgrade_item_id')
+            ->whereNotIn('order_item_id', array_keys($upgradable))->delete();
+        $existing = PackageEntitlement::whereIn('order_item_id', array_keys($upgradable))->pluck('order_item_id')->flip();
+        foreach ($upgradable as $orderItemId => $attributes) {
+            if (! $existing->has($orderItemId)) {
+                PackageEntitlement::create(['order_item_id' => $orderItemId, ...$attributes]);
+                $this->report['upgrade_entitlements']++;
+            }
         }
     }
 
