@@ -91,6 +91,62 @@ final class TreeCommerceTest extends TestCase
         $this->postJson('/api/v1/tree/placements', $data)->assertJsonValidationErrors('partner_public_id');
     }
 
+    public function test_placement_passes_earlier_purchases_to_every_ancestor_active_at_that_moment_once(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
+        $root = User::factory()->create();
+        $inactive = User::factory()->create();
+        $sponsor = User::factory()->create();
+        $partner = User::factory()->create(['sponsor_id' => $sponsor->id]);
+        $child = User::factory()->create(['sponsor_id' => $partner->id]);
+        BinaryTreeNode::create(['user_id' => $root->id]);
+        BinaryTreeNode::create(['user_id' => $inactive->id, 'parent_user_id' => $root->id, 'position' => 'left']);
+        BinaryTreeNode::create(['user_id' => $sponsor->id, 'parent_user_id' => $inactive->id, 'position' => 'right']);
+        BinaryTreeNode::create(['user_id' => $partner->id]);
+        BinaryTreeNode::create(['user_id' => $child->id, 'parent_user_id' => $partner->id, 'position' => 'left']);
+        $this->pv($child, '40');
+        $this->pv($partner, '30');
+        // They become active only after the purchases, but before the placement.
+        $this->travel(1)->hour();
+        $this->pv($root, '25');
+        $this->pv($sponsor, '25');
+        $this->travel(1)->hour();
+
+        $this->actingAs($sponsor)->postJson('/api/v1/tree/placements', ['partner_public_id' => $partner->public_id, 'parent_public_id' => $sponsor->public_id, 'side' => 'right'])->assertOk();
+        $this->processOutbox();
+
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $sponsor->id, 'step_right_volume' => '70', 'right_volume_with_upgrade' => '70']);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'step_left_volume' => '95', 'left_volume_with_upgrade' => '95']);
+        // Without an active program the rank volume still grows, the step volume does not.
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $inactive->id, 'step_right_volume' => '0', 'right_volume_with_upgrade' => '95']);
+        // The partner was inactive when their child bought; placing the partner higher up does not change that.
+        $this->assertDatabaseMissing('step_volume_credits', ['user_id' => $partner->id]);
+
+        $this->travel(1)->hour();
+        $this->pv($partner, '10');
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $sponsor->id, 'step_right_volume' => '80']);
+    }
+
+    public function test_placement_carries_volume_of_a_settled_period_without_changing_what_was_settled(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
+        $sponsor = User::factory()->create();
+        $partner = User::factory()->create(['sponsor_id' => $sponsor->id]);
+        BinaryTreeNode::create(['user_id' => $sponsor->id]);
+        $this->pv($sponsor, '30', package: 'B');
+        $this->pv($partner, '50');
+        $period = app(ActivityPeriodService::class)->at();
+        app(ProjectionService::class)->reconcile($period, [$sponsor->id, $partner->id]);
+        $period->update(['status' => 'settled']);
+        $this->travelTo(CarbonImmutable::parse('2026-11-10', 'Asia/Tashkent'));
+
+        $this->actingAs($sponsor)->postJson('/api/v1/tree/placements', ['partner_public_id' => $partner->public_id, 'parent_public_id' => $sponsor->public_id, 'side' => 'left'])->assertOk();
+        $this->processOutbox();
+
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $sponsor->id, 'step_left_volume' => '50', 'left_volume_with_upgrade' => '50']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $sponsor->id, 'activity_period_id' => $period->id, 'left_pv' => '0']);
+    }
+
     public function test_placement_rejects_a_parent_from_the_partners_own_branch(): void
     {
         $actor = User::factory()->create();

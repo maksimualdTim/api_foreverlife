@@ -68,7 +68,7 @@ final class OutboxService
             $event->increment('attempts');
             if ($event->type === 'recalculate') {
                 DB::transaction(function () use ($event): void {
-                    $this->projections->reconcile(ActivityPeriod::findOrFail($event->payload['period_id']), [(int) $event->payload['user_id']]);
+                    $this->projections->reconcile(ActivityPeriod::findOrFail($event->payload['period_id']), [(int) $event->payload['user_id']], placed: (bool) ($event->payload['placed'] ?? false));
                     $event->update(['processed_at' => now(), 'last_error' => null]);
                 });
 

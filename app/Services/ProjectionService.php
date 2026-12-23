@@ -20,13 +20,23 @@ final class ProjectionService
 {
     public function __construct(private readonly TreeRepository $tree, private readonly StatusService $ranks, private readonly ProgramService $programs, private readonly BonusAccrualCalculator $calculator) {}
 
-    /** @param array<int>|null $purchaserIds null is reserved for explicit reconciliation/final settlement. */
-    public function reconcile(ActivityPeriod $period, ?array $purchaserIds = null, bool $final = false): void
+    /**
+     * @param  array<int>|null  $purchaserIds  null is reserved for explicit reconciliation/final settlement.
+     * @param  bool  $placed  The purchasers' branch was just placed in the tree, so a settled period still owes their volume to the new ancestors.
+     */
+    public function reconcile(ActivityPeriod $period, ?array $purchaserIds = null, bool $final = false, bool $placed = false): void
     {
-        DB::transaction(function () use ($period, $purchaserIds, $final): void {
+        DB::transaction(function () use ($period, $purchaserIds, $final, $placed): void {
             DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['mlm:period:'.$period->id]);
             $status = $period->fresh()->status;
-            if ($status === 'settled' || ($status === 'calculating' && ! $final)) {
+            if ($status === 'calculating' && ! $final) {
+                return;
+            }
+            if ($status === 'settled') {
+                if ($placed && $purchaserIds !== null) {
+                    $this->carrySettledVolume($period, $purchaserIds);
+                }
+
                 return;
             }
             DB::select("SELECT pg_advisory_xact_lock_shared(hashtextextended('tree-topology', 0))");
@@ -48,6 +58,18 @@ final class ProjectionService
             $qualified = UserPeriodActivity::where('activity_period_id', $period->id)->whereIn('user_id', $contributors)->where('is_active', true)->where('personal_pv', '>', 0)->pluck('user_id')->all();
             $this->ranks->recalculate($contributors, $qualified);
         }, attempts: 3);
+    }
+
+    /**
+     * Adds a settled period's volume to the rank counters of ancestors who had none of it. The period's activity and bonuses stay frozen.
+     *
+     * @param  array<int>  $purchaserIds
+     */
+    private function carrySettledVolume(ActivityPeriod $period, array $purchaserIds): void
+    {
+        DB::select("SELECT pg_advisory_xact_lock_shared(hashtextextended('tree-topology', 0))");
+        $this->reconcileContributions($period, $purchaserIds);
+        $this->ranks->recalculate(array_values(array_unique(array_map(fn (object $row): int => (int) $row->ancestor_id, $this->tree->ancestorsOf($purchaserIds)))));
     }
 
     /** @param array<int> $ids */

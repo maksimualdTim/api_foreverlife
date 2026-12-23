@@ -6,8 +6,12 @@ namespace App\Services\Tree;
 
 use App\Enums\UserStatus;
 use App\Models\BinaryTreeNode;
+use App\Models\PvEvent;
 use App\Models\User;
+use App\Repositories\TreeRepository;
+use App\Services\ActivityPeriodService;
 use App\Services\OutboxService;
+use App\Services\StepVolumeService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -15,7 +19,7 @@ use Illuminate\Validation\ValidationException;
 
 final class PlacementService
 {
-    public function __construct(private readonly OutboxService $outbox) {}
+    public function __construct(private readonly OutboxService $outbox, private readonly TreeRepository $tree, private readonly StepVolumeService $stepVolumes, private readonly ActivityPeriodService $periods) {}
 
     /** Partners waiting for placement: they have no node, or (legacy import) a node without a parent. */
     public function available(User $sponsor, string $query = '', int $perPage = 30): LengthAwarePaginator
@@ -55,30 +59,25 @@ final class PlacementService
                 throw ValidationException::withMessages(['partner_public_id' => __('commerce.placementConflict')]);
             }
             BinaryTreeNode::updateOrCreate(['user_id' => $partner->id], ['parent_user_id' => $parent->id, 'position' => $side, 'placed_at' => now()]);
-            foreach ($this->openPeriodPurchases($partner) as $purchase) {
-                $key = 'placement:'.$partner->id.':'.$purchase->period_id.($purchase->user_id === $partner->id ? '' : ':'.$purchase->user_id);
-                $this->outbox->record($key, 'recalculate', ['period_id' => $purchase->period_id, 'user_id' => $purchase->user_id]);
-            }
+            $this->carryPurchases($partner);
 
             return $partner;
         }, attempts: 3);
     }
 
-    /**
-     * Who bought in the open periods within the branch being attached: an imported partner may already have a branch of their own.
-     *
-     * @return list<object{user_id: int, period_id: int}>
-     */
-    private function openPeriodPurchases(User $partner): array
+    /** Purchases made by the partner and their branch before the placement now count for everyone above them. */
+    private function carryPurchases(User $partner): void
     {
-        return DB::select(<<<'SQL'
-            WITH RECURSIVE branch AS (
-                SELECT user_id FROM binary_tree_nodes WHERE user_id = ?
-                UNION
-                SELECT n.user_id FROM binary_tree_nodes n JOIN branch b ON n.parent_user_id = b.user_id
-            ) SELECT DISTINCT e.user_id, p.id AS period_id
-            FROM branch b JOIN pv_events e ON e.user_id = b.user_id JOIN activity_periods p ON p.id = e.activity_period_id
-            WHERE p.status = 'open' ORDER BY period_id, e.user_id
-            SQL, [$partner->id]);
+        $events = PvEvent::whereIn('user_id', $this->tree->branchOf($partner->id))->orderBy('id')->get();
+        if ($events->isEmpty()) {
+            return;
+        }
+        $this->stepVolumes->creditPlacement($partner->id, $events);
+        // The current period is always recalculated: it shows the expected step bonus of the ancestors.
+        $purchases = $events->map(fn (PvEvent $event): array => [$event->activity_period_id, $event->user_id])->push([$this->periods->at()->id, $partner->id])->unique()->sort();
+        foreach ($purchases as [$periodId, $userId]) {
+            $key = 'placement:'.$partner->id.':'.$periodId.($userId === $partner->id ? '' : ':'.$userId);
+            $this->outbox->record($key, 'recalculate', ['period_id' => $periodId, 'user_id' => $userId, 'placed' => true]);
+        }
     }
 }

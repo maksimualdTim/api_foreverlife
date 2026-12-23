@@ -31,6 +31,22 @@ class TreeRepository
             SQL);
     }
 
+    /**
+     * The user and everyone below them in the binary tree.
+     *
+     * @return list<int>
+     */
+    public function branchOf(int $userId): array
+    {
+        return array_map(fn (object $row): int => (int) $row->user_id, DB::select(<<<'SQL'
+            WITH RECURSIVE branch AS (
+                SELECT user_id FROM binary_tree_nodes WHERE user_id = ?
+                UNION
+                SELECT n.user_id FROM binary_tree_nodes n JOIN branch b ON n.parent_user_id = b.user_id
+            ) SELECT user_id FROM branch
+            SQL, [$userId]));
+    }
+
     public function getSubtree(
         int $ownerUserId,
         ?string $rootPublicId,
