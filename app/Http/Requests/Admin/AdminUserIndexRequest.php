@@ -51,6 +51,34 @@ final class AdminUserIndexRequest extends FormRequest
                 ]),
             ],
 
+            'activity' => [
+                'nullable',
+                Rule::in([
+                    'active',
+                    'inactive',
+                ]),
+            ],
+
+            'program' => [
+                'nullable',
+                Rule::in([
+                    'A',
+                    'B',
+                    'C',
+                ]),
+            ],
+
+            'expires_from' => [
+                'nullable',
+                'date_format:Y-m-d',
+            ],
+
+            'expires_to' => [
+                'nullable',
+                'date_format:Y-m-d',
+                'after_or_equal:expires_from',
+            ],
+
             'sort' => [
                 'nullable',
                 Rule::in([
@@ -60,6 +88,7 @@ final class AdminUserIndexRequest extends FormRequest
                     'right_volume',
                     'left_volume_without_upgrade',
                     'right_volume_without_upgrade',
+                    'program_expires_at',
                 ]),
             ],
 

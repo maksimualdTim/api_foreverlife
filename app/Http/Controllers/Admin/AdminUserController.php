@@ -9,12 +9,19 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\AdminUserIndexRequest;
 use App\Http\Requests\Admin\UpdateAdminUserRequest;
 use App\Models\User;
+use App\Models\UserProgram;
+use App\Services\ActivityPeriodService;
+use App\Services\ProgramService;
+use Carbon\CarbonImmutable;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\JsonResponse;
 
 final class AdminUserController extends Controller
 {
     private const PER_PAGE = 50;
+
+    /** Inactive and banned partners receive no bonuses, whatever their last projection was. */
+    private const EXPECTED_INCOME = 'CASE WHEN active_program.program IS NULL OR users.banned_at IS NOT NULL THEN 0 ELSE users.expected_income END';
 
     public function index(
         AdminUserIndexRequest $request,
@@ -28,6 +35,11 @@ final class AdminUserController extends Controller
 
         $ban = $filters['ban'] ?? null;
         $market = $filters['market'] ?? null;
+
+        $activity = $filters['activity'] ?? null;
+        $program = $filters['program'] ?? null;
+        $expiresFrom = $filters['expires_from'] ?? null;
+        $expiresTo = $filters['expires_to'] ?? null;
 
         $sort = $filters['sort'] ?? null;
         $direction = $filters['direction'] ?? 'desc';
@@ -45,6 +57,10 @@ final class AdminUserController extends Controller
                 '=',
                 'users.id',
             )
+            ->leftJoinLateral(
+                $this->activeProgram(),
+                'active_program',
+            )
             ->select([
                 'users.id',
                 'users.public_id',
@@ -55,8 +71,6 @@ final class AdminUserController extends Controller
                 'users.balance',
                 'users.gift_balance',
                 'users.balance_review_required',
-                'users.expected_income',
-
                 'users.current_rank',
                 'users.role',
                 'users.market',
@@ -65,7 +79,11 @@ final class AdminUserController extends Controller
                 'users.created_at',
 
                 'sponsor.public_id as sponsor_public_id',
+
+                'active_program.program as program',
+                'active_program.expires_at as program_expires_at',
             ])
+            ->selectRaw(self::EXPECTED_INCOME.' AS payable_income')
             ->selectRaw(
                 '
                 COALESCE(
@@ -130,6 +148,41 @@ final class AdminUserController extends Controller
             );
         }
 
+        match ($activity) {
+            'active' => $query->whereNotNull(
+                'active_program.program',
+            ),
+
+            'inactive' => $query->whereNull(
+                'active_program.program',
+            ),
+
+            default => null,
+        };
+
+        if ($program !== null) {
+            $query->where(
+                'active_program.program',
+                $program,
+            );
+        }
+
+        if ($expiresFrom !== null) {
+            $query->where(
+                'active_program.expires_at',
+                '>=',
+                $this->startOfDay($expiresFrom),
+            );
+        }
+
+        if ($expiresTo !== null) {
+            $query->where(
+                'active_program.expires_at',
+                '<',
+                $this->startOfDay($expiresTo)->addDay(),
+            );
+        }
+
         $this->applySorting(
             $query,
             $sort,
@@ -172,7 +225,9 @@ final class AdminUserController extends Controller
                     ),
 
                     'expectedIncome' => (string) (
-                        $user->expected_income ?? '0'
+                        $user->getAttribute(
+                            'payable_income',
+                        ) ?? '0'
                     ),
                     'giftBalance' => (string) $user->gift_balance,
                     'balanceReviewRequired' => $user->balance_review_required,
@@ -215,6 +270,24 @@ final class AdminUserController extends Controller
                         ) ?? '0'
                     ),
 
+                    'isActive' => $user->getAttribute(
+                        'program',
+                    ) !== null,
+
+                    'program' => $user->getAttribute(
+                        'program',
+                    ),
+
+                    'programExpiresAt' => $user->getAttribute(
+                        'program',
+                    ) !== null
+                        ? CarbonImmutable::parse(
+                            $user->getAttribute(
+                                'program_expires_at',
+                            ),
+                        )->toISOString()
+                        : null,
+
                     'isBanned' => $user->banned_at !== null,
 
                     'registeredAt' => $user->created_at
@@ -235,6 +308,14 @@ final class AdminUserController extends Controller
                     'ban' => $ban,
 
                     'market' => $market,
+
+                    'activity' => $activity,
+
+                    'program' => $program,
+
+                    'expires_from' => $expiresFrom,
+
+                    'expires_to' => $expiresTo,
 
                     'sort' => $sort,
 
@@ -297,6 +378,40 @@ final class AdminUserController extends Controller
         ])->save();
 
         return response()->json(['status' => 'unbanned']);
+    }
+
+    /**
+     * The package in effect now: the highest running program, as in ProgramService::activeAt().
+     *
+     * @return Builder<UserProgram>
+     */
+    private function activeProgram(): Builder
+    {
+        $now = ProgramService::utc(now());
+
+        return UserProgram::query()
+            ->select([
+                'user_programs.program',
+                'user_programs.expires_at',
+            ])
+            ->whereColumn(
+                'user_programs.user_id',
+                'users.id',
+            )
+            ->where('user_programs.activated_at', '<=', $now)
+            ->where('user_programs.expires_at', '>', $now)
+            ->orderByDesc('user_programs.program')
+            ->orderByDesc('user_programs.expires_at')
+            ->limit(1);
+    }
+
+    private function startOfDay(
+        string $date,
+    ): CarbonImmutable {
+        return CarbonImmutable::parse(
+            $date,
+            ActivityPeriodService::TIMEZONE,
+        )->startOfDay()->utc();
     }
 
     private function applySearch(
@@ -377,7 +492,7 @@ final class AdminUserController extends Controller
         $columns = [
             'balance' => 'users.balance',
 
-            'expected_income' => 'users.expected_income',
+            'expected_income' => self::EXPECTED_INCOME,
 
             'left_volume' => 'volumes.left_volume_with_upgrade',
 
@@ -386,6 +501,8 @@ final class AdminUserController extends Controller
             'left_volume_without_upgrade' => 'volumes.left_volume_without_upgrade',
 
             'right_volume_without_upgrade' => 'volumes.right_volume_without_upgrade',
+
+            'program_expires_at' => 'active_program.expires_at',
         ];
 
         if (
