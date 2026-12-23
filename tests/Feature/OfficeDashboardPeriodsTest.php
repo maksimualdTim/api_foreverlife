@@ -9,6 +9,7 @@ use App\Models\BonusPayout;
 use App\Models\OutboxEvent;
 use App\Models\User;
 use App\Models\UserPeriodActivity;
+use App\Models\UserProgram;
 use App\Services\ActivityPeriodService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -29,6 +30,7 @@ final class OfficeDashboardPeriodsTest extends TestCase
     public function test_current_period_shows_the_projection_and_the_users_periods(): void
     {
         $user = User::factory()->create();
+        UserProgram::factory()->create(['user_id' => $user->id]);
         $current = app(ActivityPeriodService::class)->at();
         $past = $this->period('2026-09-08', '2026-10-08', 'settled');
         $this->period('2026-08-08', '2026-09-08', 'settled');

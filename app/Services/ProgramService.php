@@ -60,26 +60,6 @@ final class ProgramService
     }
 
     /**
-     * The program whose rate applies to a payout at the given moment: the active one, otherwise the most recent one.
-     *
-     * @param  array<int>  $userIds
-     * @return array<int, string>
-     */
-    public function rateProgramsAt(array $userIds, DateTimeInterface $at): array
-    {
-        if ($userIds === []) {
-            return [];
-        }
-        $at = self::utc($at);
-        $programs = UserProgram::whereIn('user_id', array_values(array_unique($userIds)))->where('activated_at', '<=', $at)
-            ->selectRaw('DISTINCT ON (user_id) user_id, program')
-            ->orderBy('user_id')->orderByRaw('(expires_at > ?) DESC', [$at])->orderByDesc('program')->orderByDesc('expires_at')
-            ->get()->mapWithKeys(fn (UserProgram $program): array => [$program->user_id => $program->program])->all();
-
-        return $programs;
-    }
-
-    /**
      * Records the programs a regular-balance order activates. Must run inside the checkout transaction, after the
      * order's items and PV events were written.
      */

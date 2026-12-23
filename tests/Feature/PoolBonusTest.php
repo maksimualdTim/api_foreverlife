@@ -77,10 +77,11 @@ final class PoolBonusTest extends TestCase
         $this->assertSame('0.00', $this->users['sleeping']->fresh()->balance);
         $this->assertSame('387.73', $run->totals['pool']);
         $this->assertSame(3, BonusPayout::where('type', 'pool')->count());
-        $this->assertDatabaseCount('pool_bonus_funds', 6);
-        $this->assertDatabaseHas('pool_bonus_funds', ['bonus_settlement_id' => $run->id, 'rank' => 3, 'company_pv' => '12925.00', 'fund' => '258.50', 'participants' => 3, 'share' => '86.16']);
-        $this->assertDatabaseHas('pool_bonus_funds', ['bonus_settlement_id' => $run->id, 'rank' => 4, 'fund' => '129.25', 'participants' => 1, 'share' => '129.25']);
-        $this->assertDatabaseHas('pool_bonus_funds', ['bonus_settlement_id' => $run->id, 'rank' => 5, 'fund' => '129.25', 'participants' => 0, 'share' => '0.00']);
+        $this->assertDatabaseCount('pool_bonus_funds', 12);
+        $this->assertDatabaseHas('pool_bonus_funds', ['bonus_settlement_id' => $run->id, 'market' => 'UZ', 'rank' => 3, 'company_pv' => '12925.00', 'fund' => '258.50', 'participants' => 3, 'share' => '86.16']);
+        $this->assertDatabaseHas('pool_bonus_funds', ['bonus_settlement_id' => $run->id, 'market' => 'UZ', 'rank' => 4, 'fund' => '129.25', 'participants' => 1, 'share' => '129.25']);
+        $this->assertDatabaseHas('pool_bonus_funds', ['bonus_settlement_id' => $run->id, 'market' => 'UZ', 'rank' => 5, 'fund' => '129.25', 'participants' => 0, 'share' => '0.00']);
+        $this->assertDatabaseHas('pool_bonus_funds', ['bonus_settlement_id' => $run->id, 'market' => 'KZ', 'rank' => 3, 'company_pv' => '0.00', 'fund' => '0.00', 'participants' => 0]);
         $this->assertDatabaseHas('notifications', ['user_id' => $this->users['gold']->id, 'type' => 'pool_bonus_credited', 'message' => 'Pool-бонус: 215.41 у.е.']);
         $lines = BonusPayout::where('type', 'pool')->where('user_id', $this->users['gold']->id)->value('calculation')['lines'];
         $this->assertSame([3, 4], array_column($lines, 'tier'));
@@ -89,7 +90,7 @@ final class PoolBonusTest extends TestCase
 
         Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/sendMessage') && str_contains($request['text'], '• Pool (сумма): 387.73 у.е.'));
         Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/sendMessage') && str_contains($request['text'], 'Pool-бонус за 08.11.2026 – 07.12.2026')
-            && str_contains($request['text'], 'Товарооборот компании: 12 925.00 PV') && str_contains($request['text'], 'Серебро (3 ветки от 700.00 PV, 2%): фонд 258.50 у.е., участников 3, по 86.16 у.е.')
+            && str_contains($request['text'], 'Узбекистан — товарооборот: 12 925.00 PV') && str_contains($request['text'], 'Казахстан — товарооборот: 0.00 PV') && str_contains($request['text'], 'Серебро (3 ветки от 700.00 PV, 2%): фонд 258.50 у.е., участников 3, по 86.16 у.е.')
             && str_contains($request['text'], 'Выплачено: 387.73 у.е. | Получателей: 3'));
         Http::assertSent(fn (Request $request): bool => str_ends_with($request->url(), '/sendDocument') && $request->isMultipart());
         Http::assertSentCount(4);
@@ -98,8 +99,9 @@ final class PoolBonusTest extends TestCase
         $admin = User::factory()->create(['role' => 'admin']);
         $this->actingAs($admin)->getJson('/api/v1/admin/reports/pool-bonuses')->assertOk()
             ->assertJsonPath('total_paid', '387.73')->assertJsonPath('runs.0.paid', '387.73')->assertJsonPath('runs.0.recipients', 3)
-            ->assertJsonPath('runs.0.company_pv', '12925.00')->assertJsonPath('runs.0.tiers.0.code', 'silver')->assertJsonPath('runs.0.tiers.0.participants', 3)
-            ->assertJsonPath('current.company_pv', '0.00')->assertJsonCount(6, 'current.tiers');
+            ->assertJsonPath('runs.0.markets.0.market', 'UZ')->assertJsonPath('runs.0.markets.0.company_pv', '12925.00')->assertJsonPath('runs.0.markets.0.tiers.0.code', 'silver')
+            ->assertJsonPath('runs.0.markets.0.tiers.0.participants', 3)->assertJsonPath('runs.0.markets.1.market', 'KZ')->assertJsonCount(6, 'runs.0.markets.1.tiers')
+            ->assertJsonPath('current.markets.0.company_pv', '0.00')->assertJsonCount(2, 'current.markets')->assertJsonCount(6, 'current.markets.0.tiers');
         $this->getJson('/api/v1/admin/reports/bonuses/pool')->assertOk()->assertJsonPath('bonuses.total', 3)->assertJsonPath('total_amount', '387.73');
 
         $report = app(PoolBonusReport::class);

@@ -6,11 +6,15 @@ namespace App\Services;
 
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Carbon\CarbonImmutable;
 use DateTimeInterface;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
  * Calculates the scheduled bonuses. Scheduled runs freeze these values as accruals; projections show them as expected income.
+ * Every bonus is paid only to partners who have an active program at the moment of the accrual and are not banned.
  */
 final class BonusAccrualCalculator
 {
@@ -20,26 +24,23 @@ final class BonusAccrualCalculator
      * Step (binary) bonus: rate × (min(left, right) − volume already paid), from the cumulative counters.
      *
      * @param  array<int>|null  $userIds
-     * @return array<int, array{left: string, right: string, matched: string, paid: string, volume: string, program: string|null, rate: string, amount: string}>
+     * @return array<int, array{left: string, right: string, matched: string, paid: string, volume: string, program: string, rate: string, amount: string}>
      */
     public function binary(?array $userIds, DateTimeInterface $at, bool $lock = false): array
     {
-        $rows = DB::table('binary_tree_volumes')->whereRaw('LEAST(step_left_volume, step_right_volume) > step_paid_volume')
-            ->when($userIds !== null, fn ($query) => $query->whereIn('user_id', $userIds))->orderBy('user_id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->get(['user_id', 'step_left_volume', 'step_right_volume', 'step_paid_volume']);
-        $programs = $this->programs->rateProgramsAt($rows->pluck('user_id')->map(fn ($id): int => (int) $id)->all(), $at);
+        $rows = $this->unpaidStepVolumes($userIds, $lock, payableOnly: true);
+        $programs = $this->programs->activeAt($rows->pluck('user_id')->map(fn ($id): int => (int) $id)->all(), $at);
         $lines = [];
         foreach ($rows as $row) {
-            $left = BigDecimal::of($row->step_left_volume);
-            $right = BigDecimal::of($row->step_right_volume);
-            $matched = $left->isLessThan($right) ? $left : $right;
-            $volume = $matched->minus($row->step_paid_volume);
             $program = $programs[(int) $row->user_id] ?? null;
-            $rate = ProgramService::rate($program);
-            $amount = $this->percentage((string) $volume, $rate);
+            if ($program === null) {
+                continue;
+            }
+            $volumes = $this->stepVolumes($row);
+            $rate = ProgramService::rate($program->program);
+            $amount = $this->percentage($volumes['volume'], $rate);
             if (BigDecimal::of($amount)->isPositive()) {
-                $lines[(int) $row->user_id] = ['left' => (string) $left, 'right' => (string) $right, 'matched' => (string) $matched, 'paid' => (string) $row->step_paid_volume,
-                    'volume' => (string) $volume, 'program' => $program, 'rate' => $rate, 'amount' => $amount];
+                $lines[(int) $row->user_id] = [...$volumes, 'program' => $program->program, 'rate' => $rate, 'amount' => $amount];
             }
         }
 
@@ -47,8 +48,24 @@ final class BonusAccrualCalculator
     }
 
     /**
+     * Matched step volume of partners without an active program at the accrual: it is never paid. What the stronger leg
+     * has above the match stays, as it does after a payout.
+     *
+     * @return array<int, array{left: string, right: string, matched: string, paid: string, volume: string}>
+     */
+    public function burnedStepVolumes(DateTimeInterface $at): array
+    {
+        $rows = $this->unpaidStepVolumes(null, lock: true, payableOnly: false);
+        $programs = $this->programs->activeAt($rows->pluck('user_id')->map(fn ($id): int => (int) $id)->all(), $at);
+
+        return $rows->reject(fn (object $row): bool => isset($programs[(int) $row->user_id]))
+            ->mapWithKeys(fn (object $row): array => [(int) $row->user_id => $this->stepVolumes($row)])->all();
+    }
+
+    /**
      * Invite bonus: once per referral, on the referral's first Pro (B) or Elite (C) package purchase, at the sponsor's rate
-     * on the package PV. Paid only when the sponsor had an active program at the moment of that purchase.
+     * on the package PV. Paid only when the sponsor had an active program both at the moment of that purchase and on the
+     * accrual date that follows it; otherwise the bonus is lost.
      *
      * @param  array<int>|null  $sponsorIds
      * @return list<array{sponsor_id: int, referral_id: int, order_item_id: int, purchased_at: string, pv: string, program: string, rate: string, amount: string}>
@@ -57,7 +74,7 @@ final class BonusAccrualCalculator
     {
         $until = ProgramService::utc($until);
         $rows = DB::table('order_items as item')->join('orders as o', 'o.id', '=', 'item.order_id')->join('users as u', 'u.id', '=', 'o.user_id')
-            ->whereNotNull('u.sponsor_id')->when($sponsorIds !== null, fn ($query) => $query->whereIn('u.sponsor_id', $sponsorIds))
+            ->whereExists(fn (Builder $query) => $this->payable($query, 'u.sponsor_id'))->when($sponsorIds !== null, fn ($query) => $query->whereIn('u.sponsor_id', $sponsorIds))
             ->where('item.type', 'package_purchase')->whereRaw("item.snapshot->>'program' IN ('B', 'C')")
             ->where('o.wallet', 'regular_balance')->whereNull('o.legacy_id')->where('o.created_at', '<=', $until)
             ->whereRaw(<<<'SQL'
@@ -73,8 +90,9 @@ final class BonusAccrualCalculator
             ->map(fn (object $row): object => (object) [...(array) $row, 'pv' => (string) DB::table('pv_events')->where('order_item_id', $row->order_item_id)->sum('amount')]);
         $lines = [];
         foreach ($rows as $row) {
-            $program = $this->programs->activeProgram((int) $row->sponsor_id, new \DateTimeImmutable((string) $row->created_at));
-            if ($program === null) {
+            $purchasedAt = CarbonImmutable::parse((string) $row->created_at);
+            $program = $this->programs->activeProgram((int) $row->sponsor_id, $purchasedAt);
+            if ($program === null || $this->programs->activeProgram((int) $row->sponsor_id, $this->accrualAfter($purchasedAt)->min($until)) === null) {
                 continue;
             }
             $rate = ProgramService::rate($program->program);
@@ -89,7 +107,8 @@ final class BonusAccrualCalculator
     }
 
     /**
-     * Gift bonus (cashback): the tier rate on personal PV bought in [from, until) while the user had an active program.
+     * Gift bonus (cashback): the tier rate on personal PV bought in [from, until) while the user had an active program,
+     * for users whose program is still active at the end of the window (now, while the window is open).
      *
      * @param  array<int>|null  $userIds
      * @param  list<array{minimum: string|int, rate: string|int}>  $tiers
@@ -98,10 +117,14 @@ final class BonusAccrualCalculator
     public function gift(?array $userIds, DateTimeInterface $from, DateTimeInterface $until, array $tiers): array
     {
         [$from, $until] = [ProgramService::utc($from), ProgramService::utc($until)];
+        $accruedAt = $until->min(ProgramService::utc(now()));
         $volumes = DB::table('pv_events as e')->where('e.occurred_at', '>=', $from)->where('e.occurred_at', '<', $until)
             ->when($userIds !== null, fn ($query) => $query->whereIn('e.user_id', $userIds))
             ->whereExists(fn ($query) => $query->selectRaw('1')->from('user_programs as p')->whereColumn('p.user_id', 'e.user_id')
                 ->whereColumn('p.activated_at', '<=', 'e.occurred_at')->whereColumn('p.expires_at', '>', 'e.occurred_at'))
+            ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('user_programs as current')->whereColumn('current.user_id', 'e.user_id')
+                ->where('current.activated_at', '<=', $accruedAt)->where('current.expires_at', '>', $accruedAt))
+            ->whereExists(fn (Builder $query) => $this->payable($query, 'e.user_id'))
             ->groupBy('e.user_id')->orderBy('e.user_id')->selectRaw('e.user_id, SUM(e.amount) AS pv')->pluck('pv', 'user_id');
         $lines = [];
         foreach ($volumes as $userId => $pv) {
@@ -123,5 +146,44 @@ final class BonusAccrualCalculator
     public function percentage(string $pv, string $rate): string
     {
         return (string) BigDecimal::of($pv)->multipliedBy($rate)->dividedBy('100', 2, RoundingMode::HalfUp);
+    }
+
+    /** @return Collection<int, object{user_id: int|string, step_left_volume: string, step_right_volume: string, step_paid_volume: string}> */
+    private function unpaidStepVolumes(?array $userIds, bool $lock, bool $payableOnly): Collection
+    {
+        return DB::table('binary_tree_volumes')->whereRaw('LEAST(step_left_volume, step_right_volume) > step_paid_volume')
+            ->when($userIds !== null, fn ($query) => $query->whereIn('user_id', $userIds))
+            ->when($payableOnly, fn ($query) => $query->whereExists(fn (Builder $query) => $this->payable($query, 'binary_tree_volumes.user_id')))->orderBy('user_id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get(['user_id', 'step_left_volume', 'step_right_volume', 'step_paid_volume']);
+    }
+
+    /** @return array{left: string, right: string, matched: string, paid: string, volume: string} */
+    private function stepVolumes(object $row): array
+    {
+        $matched = BigDecimal::min($row->step_left_volume, $row->step_right_volume);
+
+        return ['left' => (string) $row->step_left_volume, 'right' => (string) $row->step_right_volume, 'matched' => (string) $matched,
+            'paid' => (string) $row->step_paid_volume, 'volume' => (string) $matched->minus($row->step_paid_volume)];
+    }
+
+    /** Banned and deleted users receive no bonuses. */
+    private function payable(Builder $query, string $userColumn): Builder
+    {
+        return $query->selectRaw('1')->from('users as recipient')->whereColumn('recipient.id', $userColumn)->whereNull('recipient.banned_at')->whereNull('recipient.deleted_at');
+    }
+
+    /** The first accrual moment (00:00 Tashkent on an accrual day) at or after the given time. */
+    private function accrualAfter(DateTimeInterface $at): CarbonImmutable
+    {
+        $local = CarbonImmutable::instance($at)->setTimezone(ActivityPeriodService::TIMEZONE);
+        $day = $local->startOfDay();
+        if ($day->lessThan($local)) {
+            $day = $day->addDay();
+        }
+        while (! in_array($day->day, BonusSettlementService::STEP_DAYS, true)) {
+            $day = $day->addDay();
+        }
+
+        return $day->utc();
     }
 }

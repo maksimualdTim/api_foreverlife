@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\DB;
 
 final class DashboardService
 {
-    public function __construct(private readonly ShoppingRegion $regions) {}
+    public function __construct(private readonly ShoppingRegion $regions, private readonly ProgramService $programs) {}
 
     private const BONUS_TYPES = ['cashback', 'invite', 'binary'];
 
@@ -102,12 +102,15 @@ final class DashboardService
 
     /**
      * Past periods show what was actually paid in them (several scheduled runs per period); the current period shows
-     * the bonuses still expected.
+     * the bonuses still expected, which a partner without an active program does not receive.
      *
      * @return array{cashback: string, invite: string, binary: string, source: 'payouts'|'projection'}
      */
     private function bonuses(User $user, ActivityPeriod $period, ?UserPeriodActivity $activity, bool $isCurrent): array
     {
+        if ($isCurrent && $this->programs->activeProgram($user->id, now()) === null) {
+            return [...array_fill_keys(self::BONUS_TYPES, '0.00'), 'source' => 'projection'];
+        }
         if (! $isCurrent) {
             $payouts = BonusPayout::where('activity_period_id', $period->id)->where('user_id', $user->id)
                 ->whereIn('type', self::BONUS_TYPES)->groupBy('type')->selectRaw('type, SUM(amount) AS amount')->pluck('amount', 'type');

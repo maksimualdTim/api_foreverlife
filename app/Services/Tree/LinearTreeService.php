@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Repositories\TreeRepository;
 use App\Services\ActivityPeriodService;
 use App\Services\PoolBonusCalculator;
+use App\Services\ProgramService;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
@@ -26,7 +27,7 @@ final class LinearTreeService
     /** Whole levels are added while the response stays under this many nodes; the first level is always shown. */
     private const MAX_NODES = 400;
 
-    public function __construct(private readonly TreeRepository $repository, private readonly ActivityPeriodService $periods, private readonly PoolBonusCalculator $pool) {}
+    public function __construct(private readonly TreeRepository $repository, private readonly ActivityPeriodService $periods, private readonly PoolBonusCalculator $pool, private readonly ProgramService $programs) {}
 
     /**
      * @return array{tree: array<string, mixed>, pool: array<string, mixed>}
@@ -81,7 +82,9 @@ final class LinearTreeService
         $rank = PartnerRank::tryFrom((int) ($root->current_rank ?? -1)) ?? PartnerRank::None;
         $branchVolumes = array_map(fn (int $id): string => $volumes[$id], $children[$root->id] ?? []);
         $largest = $this->pool->largestBranches($branchVolumes);
-        $qualified = $tree['isActive'] ? $this->pool->qualifiedTiers($rank, $branchVolumes) : [];
+        // The pool is paid to partners whose program is still active on the accrual date, not to everyone active in the period.
+        $isActive = $this->programs->activeProgram($root->id, now()) !== null;
+        $qualified = $isActive ? $this->pool->qualifiedTiers($rank, $branchVolumes) : [];
         $tiers = [];
         foreach (PoolBonusCalculator::TIERS as $tierRank => $rule) {
             $tierStatus = PartnerRank::from($tierRank);
@@ -91,7 +94,7 @@ final class LinearTreeService
                 'qualified' => in_array($tierRank, $qualified, true)];
         }
 
-        return ['tree' => $tree, 'pool' => ['periodStart' => $period->starts_at->toISOString(), 'periodEnd' => $period->ends_at->toISOString(), 'isActive' => $tree['isActive'],
+        return ['tree' => $tree, 'pool' => ['periodStart' => $period->starts_at->toISOString(), 'periodEnd' => $period->ends_at->toISOString(), 'isActive' => $isActive,
             'status' => $rank->status(), 'branchesRequired' => PoolBonusCalculator::BRANCHES, 'largestBranches' => $largest, 'tiers' => $tiers]];
     }
 }

@@ -132,13 +132,18 @@ final class BonusSettlementService
         return $runAt->setTimezone(ActivityPeriodService::TIMEZONE)->day === self::GIFT_DAY;
     }
 
-    /** Freezes this run's bonus lines and marks the paid step volume, all in the caller's transaction. */
+    /** Freezes this run's bonus lines and marks the paid and the burned step volume, all in the caller's transaction. */
     private function calculate(BonusSettlement $run): void
     {
         $runAt = $run->run_at;
         foreach ($this->calculator->binary(null, $runAt, lock: true) as $userId => $line) {
             BonusAccrual::create(['bonus_settlement_id' => $run->id, 'user_id' => $userId, 'type' => 'binary', 'amount' => $line['amount'], 'calculation' => $line]);
             DB::table('binary_tree_volumes')->where('user_id', $userId)->update(['step_paid_volume' => $line['matched'], 'updated_at' => now()]);
+        }
+        foreach ($this->calculator->burnedStepVolumes($runAt) as $userId => $volumes) {
+            DB::table('step_volume_burns')->insert(['bonus_settlement_id' => $run->id, 'user_id' => $userId, 'left_volume' => $volumes['left'], 'right_volume' => $volumes['right'],
+                'paid_volume' => $volumes['paid'], 'burned_volume' => $volumes['volume'], 'created_at' => now()]);
+            DB::table('binary_tree_volumes')->where('user_id', $userId)->update(['step_paid_volume' => $volumes['matched'], 'updated_at' => now()]);
         }
         foreach ($this->calculator->invites(null, $runAt) as $line) {
             BonusAccrual::create(['bonus_settlement_id' => $run->id, 'user_id' => $line['sponsor_id'], 'type' => 'invite', 'amount' => $line['amount'],
@@ -155,21 +160,23 @@ final class BonusSettlementService
         }
     }
 
-    /** Freezes every tier's pool fund and an equal share of it for each qualified partner. */
+    /** Freezes every tier's pool fund of each network and an equal share of it for each qualified partner. */
     private function calculatePool(BonusSettlement $run, ActivityPeriod $period): void
     {
         $pool = $this->pool->calculate($period);
-        foreach ($pool['tiers'] as $tier) {
-            PoolBonusFund::create(['bonus_settlement_id' => $run->id, 'activity_period_id' => $period->id, 'rank' => $tier['rank'], 'minimum_branch_pv' => $tier['minimum'],
-                'rate' => $tier['rate'], 'company_pv' => $pool['company_pv'], 'fund' => $tier['fund'], 'participants' => count($tier['participants']), 'share' => $tier['share']]);
-            if (! BigDecimal::of($tier['share'])->isPositive()) {
-                continue;
-            }
-            foreach ($tier['participants'] as $userId) {
-                $partner = $pool['partners'][$userId];
-                BonusAccrual::create(['bonus_settlement_id' => $run->id, 'user_id' => $userId, 'type' => 'pool', 'amount' => $tier['share'], 'calculation' => [
-                    'tier' => $tier['rank'], 'status' => $partner['rank'], 'minimum' => $tier['minimum'], 'rate' => $tier['rate'], 'company_pv' => $pool['company_pv'],
-                    'fund' => $tier['fund'], 'participants' => count($tier['participants']), 'branches' => $partner['branches'], 'amount' => $tier['share']]]);
+        foreach ($pool['markets'] as $market => ['company_pv' => $companyPv, 'tiers' => $tiers]) {
+            foreach ($tiers as $tier) {
+                PoolBonusFund::create(['bonus_settlement_id' => $run->id, 'activity_period_id' => $period->id, 'market' => $market, 'rank' => $tier['rank'], 'minimum_branch_pv' => $tier['minimum'],
+                    'rate' => $tier['rate'], 'company_pv' => $companyPv, 'fund' => $tier['fund'], 'participants' => count($tier['participants']), 'share' => $tier['share']]);
+                if (! BigDecimal::of($tier['share'])->isPositive()) {
+                    continue;
+                }
+                foreach ($tier['participants'] as $userId) {
+                    $partner = $pool['partners'][$userId];
+                    BonusAccrual::create(['bonus_settlement_id' => $run->id, 'user_id' => $userId, 'type' => 'pool', 'amount' => $tier['share'], 'calculation' => [
+                        'market' => $market, 'tier' => $tier['rank'], 'status' => $partner['rank'], 'minimum' => $tier['minimum'], 'rate' => $tier['rate'], 'company_pv' => $companyPv,
+                        'fund' => $tier['fund'], 'participants' => count($tier['participants']), 'branches' => $partner['branches'], 'amount' => $tier['share']]]);
+                }
             }
         }
     }

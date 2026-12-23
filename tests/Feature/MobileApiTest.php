@@ -12,6 +12,7 @@ use App\Models\Order;
 use App\Models\PaymentSetting;
 use App\Models\User;
 use App\Models\UserPeriodActivity;
+use App\Models\UserProgram;
 use App\Services\ActivityPeriodService;
 use App\Services\Auth\MobileTokenService;
 use App\Services\WalletService;
@@ -105,6 +106,9 @@ final class MobileApiTest extends TestCase
             'cashback' => '0.10', 'invite' => '0.20', 'binary' => '35.05', 'personal_pv' => '12.34', 'left_pv' => '15.50', 'right_pv' => '20.10']);
 
         $this->authenticateMobile($user);
+        // Without an active program none of it would be paid.
+        $this->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.total', '0.00')->assertJsonPath('payouts.matchedPv', '15.50');
+        UserProgram::factory()->create(['user_id' => $user->id]);
         $this->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.total', '35.35')->assertJsonPath('payouts.bonuses.cashback', '0.10')
             ->assertJsonPath('payouts.matchedPv', '15.50')->assertJsonPath('payouts.remainingPv', '12.66')
             ->assertJsonPath('payouts.wallets.gift_balance', '18.90')->assertJsonPath('payouts.period.id', $period->id)
