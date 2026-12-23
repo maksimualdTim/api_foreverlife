@@ -5,8 +5,10 @@ declare(strict_types=1);
 namespace Tests\Feature;
 
 use App\Models\BinaryTreeNode;
+use App\Models\OutboxEvent;
 use App\Models\User;
 use App\Services\ActivityPeriodService;
+use App\Services\OutboxService;
 use App\Services\ProjectionService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -64,6 +66,42 @@ final class TreeCommerceTest extends TestCase
         $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $actor->id, 'left_volume_with_upgrade' => '25']);
     }
 
+    /** The legacy import gives every partner a node, so partners still waiting for placement have one without a parent. */
+    public function test_imported_partner_without_a_parent_can_be_placed_and_then_found_with_the_volume_of_their_branch(): void
+    {
+        $sponsor = User::factory()->create();
+        BinaryTreeNode::create(['user_id' => $sponsor->id]);
+        $partner = User::factory()->create(['sponsor_id' => $sponsor->id, 'first_name' => 'Imported', 'last_name' => 'Partner']);
+        BinaryTreeNode::create(['user_id' => $partner->id]);
+        $child = User::factory()->create(['sponsor_id' => $partner->id]);
+        $this->pv($partner, '25');
+        $this->pv($child, '40');
+        $this->actingAs($partner)->postJson('/api/v1/tree/placements', ['partner_public_id' => $child->public_id, 'parent_public_id' => $partner->public_id, 'side' => 'left'])->assertOk();
+        $this->processOutbox();
+
+        $this->actingAs($sponsor)->getJson('/api/v1/tree/search?q=Imported Partner')->assertOk()->assertJsonCount(0, 'items');
+        $this->getJson('/api/v1/tree/available')->assertOk()->assertJsonCount(1, 'items')->assertJsonPath('items.0.publicId', $partner->public_id);
+        $data = ['partner_public_id' => $partner->public_id, 'parent_public_id' => $sponsor->public_id, 'side' => 'right'];
+        $this->postJson('/api/v1/tree/placements', $data)->assertOk()->assertJsonPath('tree.publicId', $partner->public_id);
+        $this->processOutbox();
+
+        $this->getJson('/api/v1/tree/search?q=Imported Partner')->assertJsonCount(1, 'items')->assertJsonPath('items.0.publicId', $partner->public_id);
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $sponsor->id, 'right_volume_with_upgrade' => '65']);
+        $this->getJson('/api/v1/tree/available')->assertJsonCount(0, 'items');
+        $this->postJson('/api/v1/tree/placements', $data)->assertJsonValidationErrors('partner_public_id');
+    }
+
+    public function test_placement_rejects_a_parent_from_the_partners_own_branch(): void
+    {
+        $actor = User::factory()->create();
+        $partner = User::factory()->create(['sponsor_id' => $actor->id]);
+        BinaryTreeNode::create(['user_id' => $partner->id]);
+        BinaryTreeNode::create(['user_id' => $actor->id, 'parent_user_id' => $partner->id, 'position' => 'left']);
+
+        $this->actingAs($actor)->postJson('/api/v1/tree/placements', ['partner_public_id' => $partner->public_id, 'parent_public_id' => $actor->public_id, 'side' => 'left'])->assertJsonValidationErrors('partner_public_id');
+        $this->assertDatabaseHas('binary_tree_nodes', ['user_id' => $partner->id, 'parent_user_id' => null]);
+    }
+
     public function test_placement_rejects_a_parent_outside_actor_subtree_and_preserves_the_slot(): void
     {
         $actor = User::factory()->create();
@@ -74,5 +112,12 @@ final class TreeCommerceTest extends TestCase
         $this->actingAs($actor)->postJson('/api/v1/tree/placements', ['partner_public_id' => $partner->public_id, 'parent_public_id' => $outside->public_id, 'side' => 'left'])->assertForbidden();
         $this->assertDatabaseMissing('binary_tree_nodes', ['user_id' => $partner->id]);
         $this->assertDatabaseCount('outbox_events', 0);
+    }
+
+    private function processOutbox(): void
+    {
+        foreach (OutboxEvent::whereNull('processed_at')->orderBy('id')->pluck('id') as $id) {
+            app(OutboxService::class)->process($id);
+        }
     }
 }
