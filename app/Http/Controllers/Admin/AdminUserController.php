@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Http\Controllers\Admin;
 
 use App\Enums\PartnerRank;
+use App\Enums\UserStatus;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Admin\AdminUserIndexRequest;
 use App\Http\Requests\Admin\UpdateAdminUserRequest;
@@ -375,6 +376,8 @@ final class AdminUserController extends Controller
         $user->forceFill([
             'banned_at' => null,
             'banned_by' => null,
+            // Bans imported from the legacy system also block the account by its status.
+            'status' => $user->status === UserStatus::Blocked ? UserStatus::Active : $user->status,
         ])->save();
 
         return response()->json(['status' => 'unbanned']);

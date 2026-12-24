@@ -694,6 +694,8 @@ final class LegacyImporter
                         ),
                         'role' => $role,
                         'status' => $status,
+                        // Bonuses, the users list and unbanning rely on banned_at, not on the status.
+                        'banned_at' => $user['banned'] ? CarbonImmutable::now() : null,
                         /*
                          * Deliberately NOT migrated.
                          *

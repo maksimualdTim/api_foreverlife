@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Tests\Feature;
 
+use App\Enums\UserStatus;
 use App\Models\User;
 use App\Services\Migration\LegacyGeographyImporter;
 use App\Services\Migration\LegacyImporter;
@@ -89,6 +90,22 @@ final class LegacyCommerceImportTest extends TestCase
         $this->assertDatabaseHas('legacy_hamkor_balances', ['user_id' => $kz->id, 'market' => 'KZ', 'source' => 'users', 'legacy_id' => 1, 'amount' => '40.00', 'bonus_settlement_id' => null]);
         // The money is paid by the accrual run, not by the import.
         $this->assertSame('0.00', $uz->balance);
+    }
+
+    public function test_a_partner_banned_in_the_legacy_system_stays_banned_until_an_admin_unbans_them(): void
+    {
+        $this->configureLegacyFixtures();
+        $this->legacyUser('UZ', ['ban' => 2]);
+        $this->legacyUser('KZ', ['key' => '200', 'login' => '77011234567']);
+        app(LegacyImporter::class)->run();
+        $banned = User::where('market', 'UZ')->sole();
+        $this->assertNotNull($banned->banned_at);
+        $this->assertSame(UserStatus::Blocked, $banned->status);
+        $this->assertNull(User::where('market', 'KZ')->sole()->banned_at);
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']))->deleteJson('/api/v1/admin/users/'.$banned->public_id.'/ban')->assertOk();
+
+        $this->assertSame([null, UserStatus::Active], [$banned->fresh()->banned_at, $banned->fresh()->status]);
     }
 
     public function test_geography_preserves_source_ids_country_links_and_admin_edits_on_repeated_import(): void
