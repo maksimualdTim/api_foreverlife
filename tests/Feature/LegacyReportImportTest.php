@@ -206,6 +206,40 @@ final class LegacyReportImportTest extends TestCase
         $this->assertSame('C', PackageEntitlement::sole()->program);
     }
 
+    public function test_paying_for_elite_on_a_legacy_pro_charges_the_upgrade_price(): void
+    {
+        $this->legacyOrder(50, 3, 1, '2026-12-23 12:00:00');
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 12:00', 'Asia/Tashkent'));
+        app(LegacyReportImporter::class)->run();
+        $pro = PackageVariant::factory()->for(Package::factory()->state(['name' => 'Pro', 'pv' => '400', 'prices' => ['UZ' => '400.00', 'KZ' => '400.00']]))->create();
+        $elite = PackageVariant::factory()->for(Package::factory()->state(['name' => 'Elite', 'program' => 'C', 'pv' => '500', 'activity_periods' => 15, 'prices' => ['UZ' => '500.00', 'KZ' => '500.00']]))->create();
+        $elite->products()->attach($this->product(), ['quantity' => 1]);
+        PackageUpgradeRule::factory()->create(['source_variant_id' => $pro->id, 'target_variant_id' => $elite->id, 'allows_legacy' => true])->products()->attach($this->product(), ['quantity' => 1]);
+        $this->buyer->forceFill(['balance' => '1000'])->save();
+
+        $this->actingAs($this->buyer)->postJson('/api/v1/ru/cart', ['type' => 'package_purchase', 'package_variant_id' => $elite->id])->assertSuccessful();
+        $this->postJson('/api/v1/ru/checkout', $this->checkoutData())->assertSuccessful();
+
+        $this->assertSame('900.00', $this->buyer->fresh()->balance);
+        $this->assertDatabaseHas('orders', ['user_id' => $this->buyer->id, 'type' => 'package_upgrade', 'total' => '100', 'pv' => '100']);
+    }
+
+    public function test_importing_again_does_not_bring_back_a_legacy_elite_replaced_by_pro(): void
+    {
+        $this->legacyOrder(50, 5, 1, '2026-12-01 12:00:00');
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 12:00', 'Asia/Tashkent'));
+        app(LegacyReportImporter::class)->run();
+        $pro = PackageVariant::factory()->for(Package::factory()->state(['name' => 'Pro']))->create();
+        $pro->products()->attach($this->product(), ['quantity' => 1]);
+        $this->buyer->forceFill(['balance' => '1000'])->save();
+        $this->actingAs($this->buyer)->postJson('/api/v1/ru/cart', ['type' => 'package_purchase', 'package_variant_id' => $pro->id])->assertSuccessful();
+        $this->postJson('/api/v1/ru/checkout', $this->checkoutData())->assertSuccessful();
+
+        $this->assertSame(0, app(LegacyReportImporter::class)->run()['programs_updated']);
+
+        $this->assertSame('2026-12-24 12:00:00', $this->localTime(UserProgram::where('user_id', $this->buyer->id)->where('program', 'C')->sole()->expires_at));
+    }
+
     public function test_a_legacy_upgrade_to_elite_or_an_expired_pro_leaves_nothing_to_upgrade(): void
     {
         $this->legacyOrder(50, 3, 1, '2026-11-15 12:00:00');

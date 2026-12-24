@@ -99,6 +99,7 @@ final class CatalogController extends Controller
             'program' => $this->catalog->program($package, $locale, $market),
             'variant' => $this->catalog->variantDetails($variant, $package, $locale, $market),
             'canPurchase' => $this->catalog->canPurchase($request->user()),
+            ...$this->catalog->purchaseTerms($request->user(), $package, $variant),
             'region' => $this->regions->present($request),
         ];
     }

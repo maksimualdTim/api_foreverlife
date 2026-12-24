@@ -15,6 +15,7 @@ use App\Models\ProductRegion;
 use App\Models\Region;
 use App\Models\User;
 use App\Models\UserProgram;
+use App\Services\ProgramService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -252,5 +253,112 @@ final class StorefrontCommerceTest extends TestCase
         $this->getJson('/api/v1/ru/cart')->assertOk()
             ->assertJsonCount(0, 'quote.lines');
         $this->assertDatabaseCount('cart_items', 0);
+    }
+
+    /** @return array{pro: PackageVariant, elite: PackageVariant, set: Product, additional: Product} */
+    private function programSets(): array
+    {
+        $sets = ['set' => $this->product(), 'additional' => $this->product()];
+        foreach (['pro' => ['400.00', '400', 10], 'elite' => ['500.00', '500', 15]] as $code => [$price, $pv, $months]) {
+            $sets[$code] = PackageVariant::factory()->for($this->program($code, ['prices' => ['UZ' => $price, 'KZ' => $price], 'pv' => $pv, 'activity_periods' => $months]))->create();
+            $sets[$code]->products()->attach($sets['set'], ['quantity' => 1]);
+        }
+
+        return $sets;
+    }
+
+    private function buyPackage(PackageVariant $variant, string $wallet = 'regular_balance'): Order
+    {
+        $this->postJson('/api/v1/ru/cart', ['type' => 'package_purchase', 'package_variant_id' => $variant->id])->assertSuccessful();
+        $this->postJson('/api/v1/ru/checkout', [...$this->checkoutData(), 'wallet' => $wallet])->assertSuccessful();
+
+        return Order::latest('id')->firstOrFail();
+    }
+
+    public function test_elite_is_sold_to_a_partner_on_a_running_pro_only_as_an_upgrade(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 12:00', 'Asia/Tashkent'));
+        ['pro' => $pro, 'elite' => $elite, 'additional' => $additional] = $this->programSets();
+        $user = User::factory()->create(['balance' => '1000']);
+        $page = '/api/v1/catalog/programs/elite/variants/'.$elite->id;
+        $this->actingAs($user)->getJson($page)->assertJsonPath('upgradeOnly', false)->assertJsonPath('upgrade', null)->assertJsonPath('notice', null);
+        $this->buyPackage($pro);
+
+        $this->getJson($page)->assertJsonPath('upgradeOnly', true)->assertJsonPath('upgrade', null);
+        $this->postJson('/api/v1/ru/cart', ['type' => 'package_purchase', 'package_variant_id' => $elite->id])->assertJsonValidationErrors('package_variant_id');
+        $this->assertDatabaseCount('cart_items', 0);
+
+        $rule = PackageUpgradeRule::factory()->create(['source_variant_id' => $pro->id, 'target_variant_id' => $elite->id]);
+        $rule->products()->attach($additional, ['quantity' => 2]);
+        $this->getJson($page)->assertJsonPath('upgradeOnly', true)->assertJsonPath('upgrade.unitsTotal', '100.00')->assertJsonPath('upgrade.localTotal', '1000000.00')
+            ->assertJsonPath('upgrade.points', '100.00')->assertJsonPath('upgrade.contents.0.quantity', 2);
+        $order = $this->buyPackage($elite);
+
+        $this->assertSame(['package_upgrade', '100.00', '100.00'], [$order->type, $order->total, $order->pv]);
+        $this->assertSame('500.00', $user->fresh()->balance);
+        $this->assertSame('C', PackageEntitlement::sole()->program);
+        $this->assertSame('2028-03-24', UserProgram::where('user_id', $user->id)->where('program', 'C')->sole()->expires_at->setTimezone('Asia/Tashkent')->format('Y-m-d'));
+    }
+
+    public function test_an_elite_set_left_in_the_cart_is_not_sold_at_full_price_once_pro_is_running(): void
+    {
+        ['pro' => $pro, 'elite' => $elite, 'additional' => $additional] = $this->programSets();
+        PackageUpgradeRule::factory()->create(['source_variant_id' => $pro->id, 'target_variant_id' => $elite->id])->products()->attach($additional, ['quantity' => 1]);
+        $user = User::factory()->create(['balance' => '1000']);
+        $this->actingAs($user);
+        $this->buyPackage($pro);
+        CartItem::factory()->create(['user_id' => $user->id, 'line_key' => 'package:'.$elite->id, 'type' => 'package_purchase', 'product_id' => null, 'package_variant_id' => $elite->id, 'quantity' => 1]);
+
+        $this->getJson('/api/v1/ru/cart')->assertJsonPath('quote.available', false)->assertJsonPath('quote.lines.0.error', __('commerce.upgradeRequired', locale: 'ru'));
+        $this->postJson('/api/v1/ru/checkout', $this->checkoutData())->assertJsonValidationErrors('items');
+        $this->assertSame('600.00', $user->fresh()->balance);
+
+        $this->postJson('/api/v1/ru/cart', ['type' => 'package_purchase', 'package_variant_id' => $elite->id])->assertSuccessful();
+        $this->getJson('/api/v1/ru/cart')->assertJsonCount(1, 'quote.lines')->assertJsonPath('quote.lines.0.type', 'package_upgrade')->assertJsonPath('quote.total', '100.00');
+    }
+
+    public function test_buying_pro_again_warns_about_the_new_date_and_extends_the_package(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 12:00', 'Asia/Tashkent'));
+        ['pro' => $pro] = $this->programSets();
+        $user = User::factory()->create(['balance' => '1000']);
+        $page = '/api/v1/catalog/programs/pro/variants/'.$pro->id;
+        $this->actingAs($user);
+        $this->buyPackage($pro);
+        $this->travelTo(CarbonImmutable::parse('2027-02-10 12:00', 'Asia/Tashkent'));
+        $message = 'У вас уже действует PRO до 24.10.2027. После оплаты пакет продлится до 10.12.2027.';
+
+        $this->getJson($page)->assertJsonPath('notice', ['type' => 'extension', 'message' => $message]);
+        $this->postJson('/api/v1/ru/cart', ['type' => 'package_purchase', 'package_variant_id' => $pro->id])->assertSuccessful();
+        $this->getJson('/api/v1/ru/checkout')->assertJsonPath('quote.lines.0.notice.message', $message);
+        $this->buyPackage($pro);
+
+        $active = app(ProgramService::class)->activeProgram($user->id, now()->addSecond());
+        $this->assertSame(['B', '2027-12-10'], [$active->program, $active->expires_at->setTimezone('Asia/Tashkent')->format('Y-m-d')]);
+        // A shorter package than the running one does not promise more time.
+        $pro->package->update(['activity_periods' => 1]);
+        $this->getJson($page)->assertJsonPath('notice.message', 'У вас уже действует PRO до 10.12.2027. Новый пакет закончится раньше, поэтому срок не увеличится.');
+    }
+
+    public function test_buying_pro_on_a_running_elite_warns_and_downgrades_the_package(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-24 12:00', 'Asia/Tashkent'));
+        ['pro' => $pro, 'elite' => $elite] = $this->programSets();
+        $user = User::factory()->create(['balance' => '1000', 'gift_balance' => '1000']);
+        $this->actingAs($user);
+        $this->buyPackage($elite);
+        $this->travelTo(CarbonImmutable::parse('2027-01-10 12:00', 'Asia/Tashkent'));
+
+        $this->getJson('/api/v1/catalog/programs/pro/variants/'.$pro->id)->assertJsonPath('notice', ['type' => 'downgrade',
+            'message' => 'У вас действует ELITE до 24.03.2028. После оплаты пакет понизится до PRO и будет действовать до 10.11.2027.']);
+        // A set paid from the gift balance activates nothing, so it does not touch the package either.
+        $this->buyPackage($pro, 'gift_balance');
+        $this->assertSame('C', app(ProgramService::class)->activeProgram($user->id, now()->addSecond())->program);
+
+        $this->buyPackage($pro);
+        $active = app(ProgramService::class)->activeProgram($user->id, now()->addSecond());
+        $this->assertSame(['B', '2027-11-10'], [$active->program, $active->expires_at->setTimezone('Asia/Tashkent')->format('Y-m-d')]);
+        $this->assertTrue(UserProgram::where('user_id', $user->id)->where('program', 'C')->sole()->expires_at->equalTo($active->activated_at));
+        $this->getJson('/api/v1/catalog/programs/elite/variants/'.$elite->id)->assertJsonPath('upgradeOnly', true);
     }
 }

@@ -238,6 +238,38 @@ final class ShopCatalog
         return $this->image($variant?->products->first()?->gallery[0] ?? null);
     }
 
+    /**
+     * How the signed-in partner's running package changes the purchase of this one: Elite on a running Pro is sold only as
+     * an upgrade, any other repeated package comes with a warning.
+     *
+     * @return array{upgradeOnly: bool, upgrade: array<string, mixed>|null, notice: array{type: string, message: string}|null}
+     */
+    public function purchaseTerms(?User $user, Package $package, PackageVariant $variant): array
+    {
+        if ($user === null || ! $this->canPurchase($user)) {
+            return ['upgradeOnly' => false, 'upgrade' => null, 'notice' => null];
+        }
+        if (! $this->cart->requiresUpgrade($user, $package)) {
+            return ['upgradeOnly' => false, 'upgrade' => null, 'notice' => $this->cart->packageNotice($user, $package)];
+        }
+        $line = $this->cart->upgradeLines($user, $package, $variant)[0] ?? null;
+
+        return ['upgradeOnly' => true, 'upgrade' => $line === null ? null : $this->upgradeTerms($line), 'notice' => null];
+    }
+
+    /**
+     * @param  array<string, mixed>  $line  A package_upgrade line of the cart quote.
+     * @return array<string, mixed>
+     */
+    public function upgradeTerms(array $line): array
+    {
+        $source = $line['snapshot']['source'];
+
+        return ['source' => trim(($source['name'] ?? '').' / '.($source['variant'] ?? ''), ' /'),
+            'unitsTotal' => $line['line_total'], 'localTotal' => $line['original_line_total'], 'points' => $line['line_pv'], 'expiresAt' => $line['snapshot']['expires_at'],
+            'contents' => array_map(fn (array $content): array => ['name' => $content['name'], 'quantity' => $content['quantity'], 'image' => MediaUrl::absolute($content['image'])], $line['contents'])];
+    }
+
     /** Guests may start a purchase (they sign in first); signed-in accounts must be allowed to shop. */
     public function canPurchase(?User $user): bool
     {

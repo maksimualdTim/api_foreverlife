@@ -184,6 +184,9 @@ final class LegacyReportImporter
                 $existing = UserProgram::whereIn('user_id', $packages->pluck('user_id'))
                     ->whereIn('order_item_id', fn ($query) => $query->select('order_items.id')->from('order_items')->join('orders', 'orders.id', '=', 'order_items.order_id')->whereNotNull('orders.legacy_id'))
                     ->get()->keyBy('user_id');
+                // An Elite replaced by a Pro bought in the new version ends when that Pro starts.
+                $replacedAt = UserProgram::whereIn('user_id', $packages->pluck('user_id'))->where('program', 'B')->whereNotIn('id', $existing->pluck('id'))
+                    ->get()->groupBy('user_id')->map(fn (Collection $programs): array => $programs->map(fn (UserProgram $program): int => $program->activated_at->getTimestamp())->all());
                 foreach ($packages as $package) {
                     $program = self::PACKAGE_PROGRAMS[$package->legacy_package_id] ?? null;
                     if ($program === null) {
@@ -193,6 +196,9 @@ final class LegacyReportImporter
                     }
                     $activatedAt = CarbonImmutable::parse($package->created_at)->utc();
                     $userProgram = $existing->get($package->user_id) ?? new UserProgram(['user_id' => $package->user_id]);
+                    if ($userProgram->exists && in_array($userProgram->expires_at->getTimestamp(), $replacedAt->get($package->user_id, []), true)) {
+                        continue;
+                    }
                     $userProgram->fill(['program' => $program['program'], 'activated_at' => $activatedAt,
                         'expires_at' => $this->periods->programExpiration($activatedAt, $program['months']), 'order_item_id' => $package->order_item_id]);
                     if ($userProgram->isDirty()) {

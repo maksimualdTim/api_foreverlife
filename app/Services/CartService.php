@@ -7,6 +7,7 @@ namespace App\Services;
 use App\Enums\UserStatus;
 use App\Models\ActivityPeriod;
 use App\Models\CartItem;
+use App\Models\Package;
 use App\Models\PackageEntitlement;
 use App\Models\PackageUpgradeRule;
 use App\Models\PackageVariant;
@@ -26,7 +27,7 @@ use Illuminate\Validation\ValidationException;
 
 final class CartService
 {
-    public function __construct(private readonly ActivityPeriodService $periods) {}
+    public function __construct(private readonly ActivityPeriodService $periods, private readonly ProgramService $programs) {}
 
     public function authorize(User $user): void
     {
@@ -56,6 +57,13 @@ final class CartService
                 $variant = PackageVariant::with('package')->where('is_active', true)->findOrFail($data['package_variant_id']);
                 if (! $variant->package->is_active || ! isset($variant->package->prices[$user->shoppingMarket()]) || $quantity !== 1) {
                     $this->invalid('package_variant_id', 'packageUnavailable');
+                }
+                if ($this->requiresUpgrade($user, $variant->package)) {
+                    $upgrade = $this->upgradeLines($user, $variant->package, $variant)[0]['snapshot'] ?? $this->invalid('package_variant_id', 'upgradeUnavailable');
+                    // The same set may wait in the cart since before the partner got their Pro.
+                    CartItem::where('user_id', $user->id)->where('line_key', 'package:'.$variant->id)->delete();
+
+                    return $this->add($user, ['type' => 'package_upgrade', 'upgrade_rule_id' => $upgrade['rule_id'], 'entitlement_id' => $upgrade['entitlement_id']]);
                 }
                 $key = 'package:'.$variant->id;
                 $attributes['package_variant_id'] = $variant->id;
@@ -102,6 +110,63 @@ final class CartService
         return $entitlement->isLegacy() ? $rule->allows_legacy : $entitlement->package_variant_id === $rule->source_variant_id;
     }
 
+    /** A partner on a running Pro gets Elite only as an upgrade, never as a second full-price package. */
+    public function requiresUpgrade(User $user, Package $package, ?CarbonImmutable $at = null): bool
+    {
+        return $package->program === 'C' && $this->programs->activeProgram($user->id, $at ?? CarbonImmutable::now())?->program === 'B';
+    }
+
+    /**
+     * Quote lines of the upgrades the user can buy now with their running Pro packages, the latest Pro first.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function upgradeLines(User $user, Package $target, ?PackageVariant $variant = null): array
+    {
+        $lines = [];
+        $entitlements = PackageEntitlement::where('user_id', $user->id)->where('program', 'B')->whereNull('upgrade_item_id')->where('expires_at', '>', now())->orderByDesc('created_at')->orderByDesc('id')->get();
+        foreach ($entitlements as $entitlement) {
+            $rules = PackageUpgradeRule::where('market', $user->shoppingMarket())->where('is_active', true)
+                ->when($entitlement->isLegacy(), fn ($query) => $query->where('allows_legacy', true), fn ($query) => $query->where('source_variant_id', $entitlement->package_variant_id))
+                ->whereHas('targetVariant', fn ($query) => $query->where('is_active', true)->where('package_id', $target->id)->when($variant !== null, fn ($query) => $query->whereKey($variant->id)))->orderBy('id')->get();
+            foreach ($rules as $rule) {
+                try {
+                    $line = $this->quote($user, collect([new CartItem(['type' => 'package_upgrade', 'upgrade_rule_id' => $rule->id, 'entitlement_id' => $entitlement->id, 'quantity' => 1])]))['lines'][0];
+                } catch (ValidationException) {
+                    continue;
+                }
+                if ($line['available']) {
+                    $lines[] = $line;
+                }
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * Warns a partner whose Pro or Elite is still running what buying one more package does to it.
+     *
+     * @return array{type: 'extension'|'downgrade', message: string}|null
+     */
+    public function packageNotice(User $user, Package $package, ?CarbonImmutable $at = null): ?array
+    {
+        $at ??= CarbonImmutable::now();
+        $change = $this->programs->packageChange($user->id, $package->program, $this->periods->programExpiration($at, $package->activity_periods), $at);
+        if ($change === null) {
+            return null;
+        }
+        $labels = array_map(strtoupper(...), array_flip(Package::PROGRAMS));
+        $date = fn (CarbonImmutable $moment): string => $moment->setTimezone(ActivityPeriodService::TIMEZONE)->format('d.m.Y');
+        $extends = $change['expires_at']->greaterThan($change['current']->expires_at);
+
+        return ['type' => $change['type'], 'message' => __('commerce.'.match (true) {
+            $change['type'] === 'downgrade' => 'packageDowngrade',
+            $extends => 'packageExtension',
+            default => 'packageNotExtended',
+        }, ['current' => $labels[$change['current']->program], 'next' => $labels[$package->program], 'until' => $date($change['current']->expires_at), 'expires' => $date($change['expires_at'])])];
+    }
+
     /** @return Collection<int, CartItem> */
     public function items(User $user, bool $lock = false): Collection
     {
@@ -141,10 +206,12 @@ final class CartService
         $total = BigDecimal::zero();
         $pv = BigDecimal::zero();
         $stock = [];
+        $buysElite = $items->contains(fn (CartItem $item): bool => $item->type === 'package_upgrade' || $item->variant?->package->program === 'C');
         foreach ($items as $item) {
             try {
                 $snapshot = [];
                 $entitlement = null;
+                $notice = null;
                 if ($item->type === 'product_purchase') {
                     $offer = $offers->get($item->product_id);
                     if ($offer === null) {
@@ -178,6 +245,10 @@ final class CartService
                         if ($variant === null || ! $variant->is_active || ! $variant->package->is_active) {
                             $this->invalid('items', 'packageUnavailable');
                         }
+                        if ($this->requiresUpgrade($user, $variant->package, $purchasedAt)) {
+                            $this->invalid('items', 'upgradeRequired');
+                        }
+                        $notice = $variant->package->program === 'B' && $buysElite ? null : $this->packageNotice($user, $variant->package, $purchasedAt);
                         $price = BigDecimal::of($variant->package->prices[$user->shoppingMarket()] ?? '0');
                         $unitPv = BigDecimal::of($variant->package->pv);
                         $composition = $variant->products->mapWithKeys(fn ($product): array => [$product->id => (int) $product->pivot->quantity])->all();
@@ -223,7 +294,7 @@ final class CartService
                     'package_variant_id' => $item->type === 'product_purchase' ? null : $variant->id, 'name' => $name, 'sku' => $sku, 'image' => $image,
                     'quantity' => $item->quantity, 'original_price' => (string) $originalUnit, 'original_line_total' => (string) $originalLine, 'converted_price' => (string) $price->toScale(6),
                     'unit_price' => (string) $price->toScale(2), 'line_total' => (string) $lineTotal,
-                    'pv' => (string) $unitPv->toScale(2), 'line_pv' => (string) $linePv->toScale(2), 'snapshot' => $snapshot, 'contents' => $contents, 'available' => true];
+                    'pv' => (string) $unitPv->toScale(2), 'line_pv' => (string) $linePv->toScale(2), 'snapshot' => $snapshot, 'contents' => $contents, 'notice' => $notice, 'available' => true];
             } catch (ValidationException|ModelNotFoundException $exception) {
                 if ($lock) {
                     throw $exception;

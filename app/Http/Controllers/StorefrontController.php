@@ -11,8 +11,6 @@ use App\Models\District;
 use App\Models\Favorite;
 use App\Models\Order;
 use App\Models\Package;
-use App\Models\PackageEntitlement;
-use App\Models\PackageUpgradeRule;
 use App\Models\Product;
 use App\Models\Region;
 use App\Models\User;
@@ -184,27 +182,8 @@ final class StorefrontController extends Controller
     public function upgrades(Request $request, string $locale, Package $package): JsonResponse
     {
         $this->cart->authorize($request->user());
-        $entitlements = PackageEntitlement::with('variant.package', 'startPeriod')->where('user_id', $request->user()->id)->where('program', 'B')->whereNull('upgrade_item_id')->where('expires_at', '>', now())->get();
-        $options = [];
-        foreach ($entitlements as $entitlement) {
-            $rules = PackageUpgradeRule::with('products', 'targetVariant.package', 'sourceVariant.package')
-                ->when($entitlement->isLegacy(), fn ($query) => $query->where('allows_legacy', true), fn ($query) => $query->where('source_variant_id', $entitlement->package_variant_id))
-                ->where('market', $request->user()->shoppingMarket())->where('is_active', true)->whereHas('targetVariant', fn ($query) => $query->where('is_active', true)->where('package_id', $package->id))->get();
-            foreach ($rules as $rule) {
-                try {
-                    $item = new CartItem(['type' => 'package_upgrade', 'upgrade_rule_id' => $rule->id, 'entitlement_id' => $entitlement->id, 'quantity' => 1]);
-                    $line = $this->cart->quote($request->user(), collect([$item]))['lines'][0];
-                    if ($line['available']) {
-                        $options[] = ['ruleId' => $rule->id, 'entitlementId' => $entitlement->id, 'name' => $line['name'], 'image' => MediaUrl::absolute($line['image']),
-                            'source' => trim(($line['snapshot']['source']['name'] ?? '').' / '.($line['snapshot']['source']['variant'] ?? ''), ' /'),
-                            'unitsTotal' => $line['line_total'], 'localTotal' => $line['original_line_total'], 'points' => $line['line_pv'], 'expiresAt' => $line['snapshot']['expires_at'],
-                            'contents' => array_map(fn (array $content): array => ['name' => $content['name'], 'quantity' => $content['quantity'], 'image' => MediaUrl::absolute($content['image'])], $line['contents'])];
-                    }
-                } catch (ValidationException) {
-                    continue;
-                }
-            }
-        }
+        $options = array_map(fn (array $line): array => ['ruleId' => $line['snapshot']['rule_id'], 'entitlementId' => $line['snapshot']['entitlement_id'],
+            'name' => $line['name'], 'image' => MediaUrl::absolute($line['image']), ...$this->catalog->upgradeTerms($line)], $this->cart->upgradeLines($request->user(), $package));
 
         return $this->page($request, ['options' => $options, 'currency' => $request->user()->shoppingMarket() === 'KZ' ? 'KZT' : 'UZS',
             'program' => ['name' => $package->name, 'label' => strtoupper((string) ($package->code ?? $package->program)),
@@ -246,6 +225,8 @@ final class StorefrontController extends Controller
                 'quantity' => $line['quantity'],
                 'available' => $line['available'],
                 'error' => $line['error'] ?? null,
+                // What this package does to the partner's running one; irrelevant for the gift balance, which activates nothing.
+                'notice' => $line['notice'] ?? null,
                 'unitPrice' => $line['original_price'] ?? null,
                 'lineTotal' => $line['original_line_total'] ?? null,
                 'unitsTotal' => $line['line_total'] ?? null,

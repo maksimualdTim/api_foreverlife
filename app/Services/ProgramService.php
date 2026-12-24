@@ -80,12 +80,32 @@ final class ProgramService
     }
 
     /**
-     * Records the programs a regular-balance order activates. Must run inside the checkout transaction, after the
-     * order's items and PV events were written.
+     * What a package bought at the given moment does to the user's running Pro or Elite: the same or a higher package runs
+     * until the later of the two dates, Pro bought on Elite replaces it. An upgrade from Pro to Elite is not such a purchase.
+     *
+     * @param  'B'|'C'  $program
+     * @return array{type: 'extension'|'downgrade', current: UserProgram, expires_at: CarbonImmutable}|null
+     */
+    public function packageChange(int $userId, string $program, CarbonImmutable $expiresAt, DateTimeInterface $at): ?array
+    {
+        $current = $this->activeProgram($userId, $at);
+        if ($current === null || $current->program === 'A' || $current->program < $program) {
+            return null;
+        }
+        $running = UserProgram::where('user_id', $userId)->where('program', $program)->where('activated_at', '<=', self::utc($at))->where('expires_at', '>', self::utc($at))->orderByDesc('expires_at')->first();
+
+        return ['type' => $current->program === $program ? 'extension' : 'downgrade', 'current' => $current,
+            'expires_at' => $running === null ? $expiresAt : $expiresAt->max($running->expires_at)];
+    }
+
+    /**
+     * Records the programs a regular-balance order activates. Pro bought on a running Elite replaces it. Must run inside
+     * the checkout transaction, after the order's items and PV events were written.
      */
     public function activateForOrder(User $user, Order $order): void
     {
         $at = self::utc($order->created_at);
+        $activated = [];
         foreach ($order->items as $item) {
             $snapshot = $item->snapshot ?? [];
             if (($snapshot['bonus_eligible'] ?? false) !== true || ! in_array($item->type, ['package_purchase', 'package_upgrade'], true)
@@ -93,6 +113,10 @@ final class ProgramService
                 continue;
             }
             UserProgram::create(['user_id' => $user->id, 'program' => $snapshot['program'], 'activated_at' => $at, 'expires_at' => $snapshot['expires_at'], 'order_item_id' => $item->id]);
+            $activated[] = $snapshot['program'];
+        }
+        if ($activated !== [] && ! in_array('C', $activated, true)) {
+            UserProgram::where('user_id', $user->id)->where('program', 'C')->where('expires_at', '>', $at)->update(['expires_at' => $at]);
         }
         $this->activateStartProgram($user, $at);
     }
