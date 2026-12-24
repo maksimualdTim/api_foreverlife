@@ -10,6 +10,7 @@ use App\Models\BonusPayout;
 use App\Models\BonusSettlement;
 use App\Models\User;
 use App\Models\UserProgram;
+use App\Models\VolumeContribution;
 use App\Services\ActivityPeriodService;
 use App\Services\BonusSettlementService;
 use App\Services\ProjectionService;
@@ -153,6 +154,25 @@ final class BonusEligibilityTest extends TestCase
         $this->travel(1)->days();
         $this->pv($buyer, '250', package: 'B');
         $this->stepVolumes($root, '309', '0', '0');
+    }
+
+    public function test_recalculation_takes_back_volume_given_to_a_partner_who_was_inactive(): void
+    {
+        [$root, $left] = $this->tree();
+        DB::table('binary_tree_volumes')->insert(['user_id' => $root->id, 'left_volume_with_upgrade' => '1020', 'left_volume_without_upgrade' => '1020', 'step_left_volume' => '1020']);
+        $period = app(ActivityPeriodService::class)->at();
+        $this->pv($left, '500');
+        // What the earlier rule recorded: rank volume regardless of activity.
+        VolumeContribution::create(['activity_period_id' => $period->id, 'purchaser_id' => $left->id, 'ancestor_id' => $root->id, 'side' => 'left', 'with_upgrade' => '500', 'without_upgrade' => '500']);
+        DB::table('binary_tree_volumes')->where('user_id', $root->id)->update(['left_volume_with_upgrade' => '1520', 'left_volume_without_upgrade' => '1520']);
+
+        $this->artisan('bonuses:recalculate')->assertSuccessful();
+        $this->artisan('bonuses:recalculate')->assertSuccessful();
+        $this->activate($root, 'B', '2027-10-14');
+        $this->artisan('bonuses:recalculate')->assertSuccessful();
+
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '1020', 'left_volume_without_upgrade' => '1020', 'step_left_volume' => '1020']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => true, 'left_pv' => '0']);
     }
 
     public function test_placement_leaves_out_purchases_of_partners_who_are_still_inactive(): void

@@ -48,7 +48,7 @@ final class MlmPropagationTest extends TestCase
         });
     }
 
-    public function test_step_volume_reaches_only_active_receivers_and_is_paid_cumulatively_on_each_accrual_date(): void
+    public function test_volume_reaches_only_active_receivers_and_the_step_bonus_is_paid_cumulatively_on_each_accrual_date(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
         $root = User::factory()->create();
@@ -65,10 +65,9 @@ final class MlmPropagationTest extends TestCase
 
         app(ProjectionService::class)->reconcile($period, [$leaf->id, $right->id]);
 
-        // Rank volume still grows, but the inactive root and middle receive no step volume.
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '250', 'right_volume_with_upgrade' => '300', 'step_left_volume' => '0', 'step_right_volume' => '0']);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $middle->id, 'right_volume_with_upgrade' => '250', 'step_right_volume' => '0']);
-        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => false, 'left_pv' => '250', 'right_pv' => '300', 'binary' => '0']);
+        // The inactive root and middle receive neither rank nor step volume.
+        $this->assertDatabaseCount('binary_tree_volumes', 0);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => false, 'left_pv' => '0', 'right_pv' => '0', 'binary' => '0']);
 
         $this->travel(1)->hour();
         $this->pv($root, '25');
@@ -76,8 +75,9 @@ final class MlmPropagationTest extends TestCase
         $this->pv($leaf, '100');
         $this->pv($right, '100');
         app(ProjectionService::class)->reconcile($period, [$leaf->id, $right->id, $root->id]);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'step_left_volume' => '100', 'step_right_volume' => '100', 'step_paid_volume' => '0']);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $middle->id, 'step_right_volume' => '0']);
+        // Becoming active brings back nothing of the earlier 250 and 300.
+        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '100', 'right_volume_with_upgrade' => '100', 'step_left_volume' => '100', 'step_right_volume' => '100', 'step_paid_volume' => '0']);
+        $this->assertDatabaseMissing('binary_tree_volumes', ['user_id' => $middle->id]);
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => true, 'binary' => '8.00']);
         $this->assertSame('0.00', $root->fresh()->balance);
 
@@ -118,6 +118,7 @@ final class MlmPropagationTest extends TestCase
         User::factory()->count(2)->create(['sponsor_id' => $root->id, 'current_rank' => 0]);
         $middle = User::factory()->create();
         $leaf = User::factory()->create();
+        UserProgram::factory()->createMany([['user_id' => $root->id], ['user_id' => $middle->id]]);
         BinaryTreeNode::create(['user_id' => $root->id]);
         BinaryTreeNode::create(['user_id' => $middle->id, 'parent_user_id' => $root->id, 'position' => 'left']);
         BinaryTreeNode::create(['user_id' => $leaf->id, 'parent_user_id' => $middle->id, 'position' => 'left']);
@@ -140,7 +141,7 @@ final class MlmPropagationTest extends TestCase
         $this->assertDatabaseCount('volume_contributions', 2);
     }
 
-    public function test_real_upgrade_reaches_inactive_ancestors_updates_rank_and_leaves_ordinary_stream_unchanged(): void
+    public function test_real_upgrade_passes_by_inactive_ancestors_updates_the_rank_of_active_ones_and_leaves_ordinary_stream_unchanged(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
         $root = User::factory()->create();
@@ -148,6 +149,7 @@ final class MlmPropagationTest extends TestCase
         $middle = User::factory()->create();
         $leaf = User::factory()->create(['balance' => '1000']);
         $unrelated = User::factory()->create();
+        UserProgram::factory()->create(['user_id' => $root->id]);
         BinaryTreeNode::create(['user_id' => $root->id]);
         BinaryTreeNode::create(['user_id' => $middle->id, 'parent_user_id' => $root->id, 'position' => 'left']);
         BinaryTreeNode::create(['user_id' => $leaf->id, 'parent_user_id' => $middle->id, 'position' => 'right']);
@@ -173,8 +175,9 @@ final class MlmPropagationTest extends TestCase
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
         $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '2200', 'left_volume_without_upgrade' => '1150']);
-        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => false, 'left_pv' => '500', 'left_pv_without_upgrade' => '250', 'binary' => '0']);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $middle->id, 'right_volume_with_upgrade' => '500', 'right_volume_without_upgrade' => '250']);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $root->id, 'is_active' => true, 'left_pv' => '500', 'left_pv_without_upgrade' => '250', 'binary' => '0']);
+        $this->assertDatabaseMissing('binary_tree_volumes', ['user_id' => $middle->id]);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $middle->id, 'is_active' => false, 'right_pv' => '0']);
         $this->assertSame(1, $root->fresh()->current_rank);
         $this->assertDatabaseMissing('user_period_activities', ['user_id' => $unrelated->id]);
         $this->assertSame('600.00', $leaf->fresh()->balance);

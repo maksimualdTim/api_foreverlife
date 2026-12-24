@@ -15,7 +15,8 @@ use Illuminate\Support\Facades\DB;
  * Keeps the cumulative left and right volume counters the step (binary) bonus is paid from. Volume is credited only to
  * ancestors who have an active program at the moment it reaches them: when an active partner buys, when a purchase
  * activates a partner (together with the purchases they made while inactive), or when the partner is placed in the tree.
- * Purchases of a partner who has not become active give nobody any volume.
+ * Purchases of a partner who has not become active give nobody any volume. The rank volume is built from the same credits
+ * by ProjectionService.
  */
 final class StepVolumeService
 {

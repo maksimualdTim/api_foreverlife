@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Models\BinaryTreeNode;
 use App\Models\OutboxEvent;
 use App\Models\User;
+use App\Models\UserProgram;
 use App\Services\ActivityPeriodService;
 use App\Services\OutboxService;
 use App\Services\ProjectionService;
@@ -29,13 +30,14 @@ final class TreeCommerceTest extends TestCase
         BinaryTreeNode::create(['user_id' => $root->id]);
         BinaryTreeNode::create(['user_id' => $child->id, 'parent_user_id' => $root->id, 'position' => 'left']);
         BinaryTreeNode::create(['user_id' => $outside->id]);
+        UserProgram::factory()->create(['user_id' => $root->id]);
         $this->pv($child, '25');
         $this->pv($child, '250', true);
         $period = app(ActivityPeriodService::class)->at();
         app(ProjectionService::class)->reconcile($period, [$child->id]);
 
         $response = $this->actingAs($root)->getJson('/api/v1/tree/subtree?public_id='.$root->public_id.'&depth=1')->assertOk()
-            ->assertJsonPath('tree.activity.is_active', false)->assertJsonPath('tree.activity.left_pv', '275.00')->assertJsonPath('tree.activity.left_pv_without_upgrade', '25.00')
+            ->assertJsonPath('tree.activity.is_active', true)->assertJsonPath('tree.activity.left_pv', '275.00')->assertJsonPath('tree.activity.left_pv_without_upgrade', '25.00')
             ->assertJsonPath('tree.children.0.node.activity.is_active', true)->assertJsonPath('tree.children.0.node.activity.personal_pv', '275.00');
         $this->assertArrayNotHasKey('cashback', $response->json('tree.children.0.node.activity'));
         $this->assertArrayNotHasKey('balance', $response->json('tree.children.0.node'));
@@ -48,6 +50,7 @@ final class TreeCommerceTest extends TestCase
     {
         $actor = User::factory()->create();
         BinaryTreeNode::create(['user_id' => $actor->id]);
+        UserProgram::factory()->create(['user_id' => $actor->id]);
         $partner = User::factory()->create(['sponsor_id' => $actor->id, 'first_name' => 'Searchable']);
         $unrelated = User::factory()->create();
         $blocked = User::factory()->create(['sponsor_id' => $actor->id, 'status' => 'blocked']);
@@ -71,6 +74,7 @@ final class TreeCommerceTest extends TestCase
     {
         $sponsor = User::factory()->create();
         BinaryTreeNode::create(['user_id' => $sponsor->id]);
+        UserProgram::factory()->create(['user_id' => $sponsor->id]);
         $partner = User::factory()->create(['sponsor_id' => $sponsor->id, 'first_name' => 'Imported', 'last_name' => 'Partner']);
         BinaryTreeNode::create(['user_id' => $partner->id]);
         $child = User::factory()->create(['sponsor_id' => $partner->id]);
@@ -117,8 +121,8 @@ final class TreeCommerceTest extends TestCase
 
         $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $sponsor->id, 'step_right_volume' => '70', 'right_volume_with_upgrade' => '70']);
         $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'step_left_volume' => '95', 'left_volume_with_upgrade' => '95']);
-        // Without an active program the rank volume still grows, the step volume does not.
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $inactive->id, 'step_right_volume' => '0', 'right_volume_with_upgrade' => '95']);
+        // Without an active program neither volume grows.
+        $this->assertDatabaseMissing('binary_tree_volumes', ['user_id' => $inactive->id]);
         // The partner was inactive when their child bought; placing the partner higher up does not change that.
         $this->assertDatabaseMissing('step_volume_credits', ['user_id' => $partner->id]);
 

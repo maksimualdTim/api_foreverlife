@@ -61,7 +61,7 @@ final class ProjectionService
     }
 
     /**
-     * Adds a settled period's volume to the rank counters of ancestors who had none of it. The period's activity and bonuses stay frozen.
+     * Adds a settled period's volume to the rank counters of the active ancestors who had none of it. The period's activity and bonuses stay frozen.
      *
      * @param  array<int>  $purchaserIds
      */
@@ -80,7 +80,7 @@ final class ProjectionService
             ->groupBy('user_id')->get()->keyBy('user_id');
         $reference = $this->referenceMoment($period);
         $programs = $this->programs->activeAt($ids, $reference);
-        // Users whose program covered any part of the period stay active for it, so expiring later never shrinks rank volume.
+        // Users whose program covered any part of the period stay active for it, so expiring later never shrinks the pool volume.
         $overlapping = UserProgram::whereIn('user_id', $ids)->where('activated_at', '<=', $reference)->where('expires_at', '>', $period->starts_at)
             ->orderBy('program')->orderBy('expires_at')->get()->keyBy('user_id');
         $rows = [];
@@ -101,17 +101,22 @@ final class ProjectionService
         }
     }
 
-    /** @param array<int> $ids */
+    /**
+     * Rank volume follows the same credits as the step volume, so a partner gets none of a purchase that reached them while
+     * they were inactive, not even after they become active.
+     *
+     * @param  array<int>  $ids
+     */
     private function reconcileContributions(ActivityPeriod $period, array $ids): void
     {
-        $activities = UserPeriodActivity::where('activity_period_id', $period->id)->whereIn('user_id', $ids)->get()->keyBy('user_id');
         $previous = VolumeContribution::where('activity_period_id', $period->id)->whereIn('purchaser_id', $ids)->get()->keyBy(fn ($row): string => $row->purchaser_id.':'.$row->ancestor_id);
+        $credits = DB::table('step_volume_credits as credit')->join('pv_events as event', 'event.id', '=', 'credit.pv_event_id')
+            ->where('event.activity_period_id', $period->id)->whereIn('event.user_id', $ids)->groupBy('event.user_id', 'credit.user_id', 'credit.side')
+            ->selectRaw('event.user_id AS purchaser_id, credit.user_id AS ancestor_id, credit.side, SUM(credit.amount) AS with_upgrade, COALESCE(SUM(credit.amount) FILTER (WHERE NOT event.is_upgrade), 0) AS without_upgrade')
+            ->orderBy('event.user_id')->orderBy('credit.user_id')->get();
         $targets = [];
-        foreach ($this->tree->ancestorsOf($ids) as $ancestor) {
-            $activity = $activities->get($ancestor->purchaser_id);
-            $targets[$ancestor->purchaser_id.':'.$ancestor->ancestor_id] = ['purchaser_id' => (int) $ancestor->purchaser_id, 'ancestor_id' => (int) $ancestor->ancestor_id,
-                'side' => $ancestor->side, 'with_upgrade' => $activity?->is_active ? $activity->personal_pv : '0.00',
-                'without_upgrade' => $activity?->is_active ? $activity->personal_pv_without_upgrade : '0.00'];
+        foreach ($credits as $credit) {
+            $targets[$credit->purchaser_id.':'.$credit->ancestor_id] = (array) $credit;
         }
         foreach ($previous as $key => $row) {
             if (! isset($targets[$key])) {
