@@ -149,6 +149,11 @@ final class BonusSettlementService
             BonusAccrual::create(['bonus_settlement_id' => $run->id, 'user_id' => $line['sponsor_id'], 'type' => 'invite', 'amount' => $line['amount'],
                 'order_item_id' => $line['order_item_id'], 'calculation' => $line]);
         }
+        foreach ($this->calculator->legacyHamkor(null, lock: true) as $balance) {
+            BonusAccrual::create(['bonus_settlement_id' => $run->id, 'user_id' => $balance->user_id, 'type' => 'invite', 'amount' => $balance->amount,
+                'calculation' => ['legacy_hamkor_balance_id' => $balance->id, 'market' => $balance->market, 'source' => $balance->source, 'legacy_id' => $balance->legacy_id, 'amount' => $balance->amount]]);
+            DB::table('legacy_hamkor_balances')->where('id', $balance->id)->update(['bonus_settlement_id' => $run->id]);
+        }
         if ($this->isGiftRun($runAt)) {
             $period = ActivityPeriod::findOrFail($run->activity_period_id);
             // The 8th closes the 8th-to-8th window: rebuild its activity and rank volume from purchases before it is frozen.

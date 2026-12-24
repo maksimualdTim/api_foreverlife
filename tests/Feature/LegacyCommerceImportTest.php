@@ -59,6 +59,38 @@ final class LegacyCommerceImportTest extends TestCase
         $this->assertDatabaseCount('ledger_transactions', 1);
     }
 
+    public function test_the_import_keeps_the_hamkor_bonus_the_legacy_system_has_not_paid_out(): void
+    {
+        $this->configureLegacyFixtures();
+        $this->legacyUser('UZ', ['wallet' => '51']);
+        foreach ([2 => '101', 3 => '102'] as $id => $key) {
+            $this->legacyUser('UZ', ['id' => $id, 'key' => $key, 'login' => '99890123450'.$id, 'ref' => '100']);
+        }
+        // The same legacy IDs in the other country belong to other people.
+        $this->legacyUser('KZ', ['login' => '77011234567', 'wallet' => '40']);
+        $bonus = ['user' => 1, 'nimaga' => 13, 'name' => 'Бонус предоставлен', 'time' => '1700000000'];
+        DB::connection('legacy_uz')->table('st')->insert([
+            // Already in the wallet; waiting for the referral's placement; the referral no longer exists; not a Hamkor bonus.
+            ['id' => 7, 'ank' => 2, 'ak' => 1, 'sum' => '51', ...$bonus],
+            ['id' => 8, 'ank' => 3, 'ak' => 5, 'sum' => '11.00', ...$bonus],
+            ['id' => 9, 'ank' => 99, 'ak' => 5, 'sum' => '11', ...$bonus],
+            ['id' => 10, 'ank' => 3, 'ak' => 5, 'sum' => '500', ...$bonus, 'nimaga' => 9],
+        ]);
+
+        $report = app(LegacyImporter::class)->run();
+
+        $this->assertSame(['partners' => 1, 'wallet' => '51.00', 'unplaced' => '11.00', 'skipped' => '11.00'], $report['markets']['UZ']['hamkor']);
+        $this->assertSame(['partners' => 1, 'wallet' => '40.00', 'unplaced' => '0.00', 'skipped' => '0.00'], $report['markets']['KZ']['hamkor']);
+        $uz = User::where('market', 'UZ')->where('public_id', '100')->sole();
+        $kz = User::where('market', 'KZ')->sole();
+        $this->assertDatabaseCount('legacy_hamkor_balances', 3);
+        $this->assertDatabaseHas('legacy_hamkor_balances', ['user_id' => $uz->id, 'market' => 'UZ', 'source' => 'users', 'legacy_id' => 1, 'amount' => '51.00', 'bonus_settlement_id' => null]);
+        $this->assertDatabaseHas('legacy_hamkor_balances', ['user_id' => $uz->id, 'market' => 'UZ', 'source' => 'st', 'legacy_id' => 8, 'amount' => '11.00', 'bonus_settlement_id' => null]);
+        $this->assertDatabaseHas('legacy_hamkor_balances', ['user_id' => $kz->id, 'market' => 'KZ', 'source' => 'users', 'legacy_id' => 1, 'amount' => '40.00', 'bonus_settlement_id' => null]);
+        // The money is paid by the accrual run, not by the import.
+        $this->assertSame('0.00', $uz->balance);
+    }
+
     public function test_geography_preserves_source_ids_country_links_and_admin_edits_on_repeated_import(): void
     {
         $this->configureLegacyFixtures();

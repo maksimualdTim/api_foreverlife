@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Models\ActivityPeriod;
 use App\Models\BinaryTreeNode;
 use App\Models\BonusPayout;
+use App\Models\BonusSettlement;
 use App\Models\Order;
 use App\Models\OrderItem;
 use App\Models\OutboxEvent;
@@ -224,6 +225,27 @@ final class AdminReportsTest extends TestCase
         $this->getJson('/api/v1/admin/reports/bonuses/cashback')->assertJsonPath('bonuses.total', 1)->assertJsonPath('total_amount', '3.00');
         $this->getJson('/api/v1/admin/reports/bonuses/step')->assertJsonPath('bonuses.total', 0);
         $this->getJson('/api/v1/admin/reports/bonuses/binary')->assertNotFound();
+    }
+
+    public function test_the_legacy_hamkor_bonus_paid_after_the_import_is_counted_once(): void
+    {
+        $this->travelTo($this->tashkent('2026-11-20 10:00'));
+        $sponsor = User::factory()->create(['last_name' => 'Саидова']);
+        DB::table('legacy_report_entries')->insert(['market' => 'UZ', 'source' => 'st', 'legacy_id' => 9, 'kind' => 'invite', 'user_id' => $sponsor->id, 'amount' => '40', 'title' => 'Бонус предоставлен', 'occurred_at' => $this->tashkent('2026-10-30')]);
+        $period = ActivityPeriod::factory()->create(['starts_at' => $this->tashkent('2026-11-08'), 'ends_at' => $this->tashkent('2026-12-08')]);
+        $run = BonusSettlement::create(['run_at' => $this->tashkent('2026-11-16')->utc(), 'activity_period_id' => $period->id, 'started_at' => now()]);
+        BonusPayout::factory()->create(['activity_period_id' => $period->id, 'bonus_settlement_id' => $run->id, 'user_id' => $sponsor->id, 'type' => 'invite', 'amount' => '65.00']);
+        $balance = ['user_id' => $sponsor->id, 'market' => 'UZ', 'source' => 'users'];
+        DB::table('legacy_hamkor_balances')->insert([[...$balance, 'legacy_id' => 1, 'amount' => '40', 'bonus_settlement_id' => $run->id], [...$balance, 'legacy_id' => 2, 'amount' => '11', 'bonus_settlement_id' => null]]);
+
+        $this->actingAs(User::factory()->create(['role' => 'admin']));
+        foreach (['', '?q='.urlencode('Саидова')] as $query) {
+            $this->getJson('/api/v1/admin/reports/bonuses/invite'.$query)->assertOk()->assertJsonPath('bonuses.total', 2)->assertJsonPath('total_amount', '65.00');
+        }
+        $this->getJson('/api/v1/admin/reports/bonuses/invite?q=none')->assertJsonPath('total_amount', '0.00');
+        $this->getJson('/api/v1/admin/reports/statistics?year=2026&market=UZ')->assertOk()
+            ->assertJsonPath('months.9.invite', '40.00')->assertJsonPath('months.10.invite', '25.00')->assertJsonPath('totals.invite', '65.00');
+        $this->getJson('/api/v1/admin/reports/statistics?year=2026&market=KZ')->assertJsonPath('totals.invite', '0.00');
     }
 
     public function test_ranks_report_lists_current_status_and_award_date(): void

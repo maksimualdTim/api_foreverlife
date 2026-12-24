@@ -157,6 +157,9 @@ final class ProjectionService
         foreach ($isCurrent ? $this->calculator->invites($ids, now()) : [] as $line) {
             $invite[$line['sponsor_id']] = (string) BigDecimal::of($invite[$line['sponsor_id']] ?? '0')->plus($line['amount']);
         }
+        foreach ($isCurrent ? $this->calculator->legacyHamkor($ids) : [] as $balance) {
+            $invite[$balance->user_id] = (string) BigDecimal::of($invite[$balance->user_id] ?? '0')->plus($balance->amount);
+        }
         $updates = [];
         foreach (UserPeriodActivity::where('activity_period_id', $period->id)->whereIn('user_id', $ids)->get() as $activity) {
             $branch = $branches->get($activity->user_id);

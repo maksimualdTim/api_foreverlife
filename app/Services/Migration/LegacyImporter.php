@@ -9,6 +9,7 @@ use App\Models\LedgerAccount;
 use App\Models\User;
 use App\Services\Wallet\WalletPostingService;
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Carbon\CarbonImmutable;
 use Closure;
 use Illuminate\Database\Connection;
@@ -149,6 +150,7 @@ final class LegacyImporter
                 'without_upgrade' => $withoutUpgradeByUser,
                 'kz_correction' => $kzDeltaByUser,
                 'forever_plus' => $foreverPlusByUser,
+                'unplaced_hamkor' => $this->loadUnplacedHamkor($legacy, $source),
             ];
         }
         $marketReports = [];
@@ -207,6 +209,8 @@ final class LegacyImporter
                     $users,
                     $mapping,
                 );
+                $this->log(sprintf('[%s] Importing unpaid Hamkor bonus...', $source->market));
+                $hamkor = $this->importHamkor($source, $users, $mapping, $dataset['unplaced_hamkor']);
                 $this->log(
                     sprintf(
                         '[%s] Importing ranks...',
@@ -254,12 +258,11 @@ final class LegacyImporter
                     $source,
                     $nodes,
                 );
-                $marketReports[$source->market] =
-                    $this->buildReport(
-                        $source,
-                        $users,
-                        $nodes,
-                    );
+                $marketReports[$source->market] = [...$this->buildReport(
+                    $source,
+                    $users,
+                    $nodes,
+                ), 'hamkor' => $hamkor];
             }
             $this->target->commit();
         } catch (Throwable $e) {
@@ -515,6 +518,7 @@ final class LegacyImporter
                     CAST(sum AS CHAR),
                     '0'
                 ) AS balance,
+                COALESCE(CAST(wallet AS CHAR), '0') AS hamkor_balance,
                 COALESCE(
                     CAST(chap AS CHAR),
                     '0'
@@ -603,6 +607,7 @@ final class LegacyImporter
                     ),
                 ),
                 'gift_balance' => $this->decimal((string) $row->gift_balance, $source->market.':gift:'.$row->id),
+                'hamkor_balance' => $this->decimal((string) $row->hamkor_balance, $source->market.':hamkor:'.$row->id),
                 'left_key' => $this->parseLegacyKey(
                     (string) $row->left_key,
                 ),
@@ -753,6 +758,63 @@ final class LegacyImporter
         }
 
         return $mapping;
+    }
+
+    /**
+     * Hamkor bonus of referrals who bought a package but were not placed in the tree: the legacy system moves it to the
+     * sponsor's wallet (st.ak 5 → 1) only on placement. `user` is the sponsor who earned it, `ank` the partner who bought.
+     *
+     * @return list<array{id: int, sponsor_id: int, referral_id: int, amount: BigDecimal}>
+     */
+    private function loadUnplacedHamkor(Connection $legacy, LegacySource $source): array
+    {
+        return array_map(fn (object $row): array => ['id' => (int) $row->id, 'sponsor_id' => (int) $row->sponsor_id, 'referral_id' => (int) $row->referral_id,
+            'amount' => $this->decimal((string) $row->amount, $source->market.':st:'.$row->id)], $legacy->select(<<<'SQL'
+                SELECT s.id, s.`user` AS sponsor_id, s.ank AS referral_id, s.`sum` AS amount
+                FROM st s
+                WHERE s.nimaga = 13 AND s.ak = 5
+                ORDER BY s.id
+            SQL));
+    }
+
+    /**
+     * Keeps the Hamkor bonus the legacy system has not paid out yet (users.wallet and the bonus of unplaced referrals) for the
+     * next accrual run. A bonus whose sponsor or referral no longer exists is only reported.
+     *
+     * @param  list<array<string, mixed>>  $users
+     * @param  array<int, int>  $mapping  legacy key => target users.id
+     * @param  list<array{id: int, sponsor_id: int, referral_id: int, amount: BigDecimal}>  $unplaced
+     * @return array{partners: int, wallet: string, unplaced: string, skipped: string}
+     */
+    private function importHamkor(LegacySource $source, array $users, array $mapping, array $unplaced): array
+    {
+        $targetIds = [];
+        $totals = array_fill_keys(['wallet', 'unplaced', 'skipped'], BigDecimal::zero());
+        $rows = [];
+        foreach ($users as $user) {
+            $targetIds[$user['id']] = $mapping[$user['key']];
+            if ($user['hamkor_balance']->isNegative()) {
+                throw new RuntimeException(sprintf('[%s] Negative Hamkor wallet: legacy_user_id=%d amount=%s', $source->market, $user['id'], $user['hamkor_balance']));
+            }
+            if ($user['hamkor_balance']->isPositive()) {
+                $rows[] = ['user_id' => $mapping[$user['key']], 'market' => $source->market, 'source' => 'users', 'legacy_id' => $user['id'], 'amount' => (string) $user['hamkor_balance']];
+                $totals['wallet'] = $totals['wallet']->plus($user['hamkor_balance']);
+            }
+        }
+        foreach ($unplaced as $bonus) {
+            if (! isset($targetIds[$bonus['sponsor_id']], $targetIds[$bonus['referral_id']]) || ! $bonus['amount']->isPositive()) {
+                $totals['skipped'] = $totals['skipped']->plus($bonus['amount']);
+
+                continue;
+            }
+            $rows[] = ['user_id' => $targetIds[$bonus['sponsor_id']], 'market' => $source->market, 'source' => 'st', 'legacy_id' => $bonus['id'], 'amount' => (string) $bonus['amount']];
+            $totals['unplaced'] = $totals['unplaced']->plus($bonus['amount']);
+        }
+        foreach (array_chunk($rows, 1000) as $chunk) {
+            $this->target->table('legacy_hamkor_balances')->insert($chunk);
+        }
+
+        return ['partners' => count(array_unique(array_column($rows, 'user_id'))), ...array_map(fn (BigDecimal $total): string => (string) $total->toScale(2, RoundingMode::HalfUp), $totals)];
     }
 
     private function importSponsors(

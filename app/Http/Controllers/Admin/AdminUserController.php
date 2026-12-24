@@ -20,8 +20,8 @@ final class AdminUserController extends Controller
 {
     private const PER_PAGE = 50;
 
-    /** Inactive and banned partners receive no bonuses, whatever their last projection was. */
-    private const EXPECTED_INCOME = 'CASE WHEN active_program.program IS NULL OR users.banned_at IS NOT NULL THEN 0 ELSE users.expected_income END';
+    /** Inactive and banned partners receive no bonuses, whatever their last projection was. Only the Hamkor bonus carried over at the import needs no activity. */
+    private const EXPECTED_INCOME = 'CASE WHEN users.banned_at IS NOT NULL THEN 0 WHEN active_program.program IS NULL THEN COALESCE((SELECT SUM(amount) FROM legacy_hamkor_balances WHERE user_id = users.id AND bonus_settlement_id IS NULL), 0) ELSE users.expected_income END';
 
     public function index(
         AdminUserIndexRequest $request,

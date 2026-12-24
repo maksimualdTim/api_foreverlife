@@ -14,7 +14,8 @@ use Illuminate\Support\Facades\DB;
 
 /**
  * Calculates the scheduled bonuses. Scheduled runs freeze these values as accruals; projections show them as expected income.
- * Every bonus is paid only to partners who have an active program at the moment of the accrual and are not banned.
+ * Every bonus is paid only to partners who have an active program at the moment of the accrual and are not banned, except
+ * the unpaid Hamkor bonus imported from the legacy system, which needs no activity.
  */
 final class BonusAccrualCalculator
 {
@@ -104,6 +105,20 @@ final class BonusAccrualCalculator
         }
 
         return $lines;
+    }
+
+    /**
+     * Hamkor bonus the legacy system had not paid out by the import. It was earned under the legacy rules, so the next accrual
+     * pays it in full whether or not the partner is active; banned partners get it after they are unbanned.
+     *
+     * @param  array<int>|null  $userIds
+     * @return Collection<int, object{id: int, user_id: int, market: string, source: string, legacy_id: int, amount: string}>
+     */
+    public function legacyHamkor(?array $userIds, bool $lock = false): Collection
+    {
+        return DB::table('legacy_hamkor_balances')->whereNull('bonus_settlement_id')->when($userIds !== null, fn ($query) => $query->whereIn('user_id', $userIds))
+            ->whereExists(fn (Builder $query) => $this->payable($query, 'legacy_hamkor_balances.user_id'))->orderBy('id')
+            ->when($lock, fn ($query) => $query->lockForUpdate())->get(['id', 'user_id', 'market', 'source', 'legacy_id', 'amount']);
     }
 
     /**

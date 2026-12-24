@@ -47,6 +47,12 @@ class ImportLegacy extends Command
             foreach ($data['balances_for_review'] as $row) {
                 $this->warn(sprintf('[%s] Legacy user %d: balance %s preserved and flagged for review.', $market, $row['legacy_user_id'], $row['balance']));
             }
+            $hamkor = $data['hamkor'];
+            $this->line(sprintf('[%s] Unpaid Hamkor bonus kept for the next accrual: %d partners, %s from wallets and %s for referrals not placed in the tree.',
+                $market, $hamkor['partners'], $hamkor['wallet'], $hamkor['unplaced']));
+            if ((float) $hamkor['skipped'] > 0) {
+                $this->warn(sprintf('[%s] Hamkor bonus %s not imported: its sponsor or referral no longer exists.', $market, $hamkor['skipped']));
+            }
         }
 
         $this->table(

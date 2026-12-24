@@ -73,7 +73,15 @@ final class ReportController extends Controller
                 'counterparty' => $row->counterparty, 'amount' => $row->amount, 'is_paid' => (bool) $row->is_paid, 'occurred_at' => $this->iso($row->occurred_at),
                 'period' => $row->period_starts_at === null ? null : ['starts_at' => $this->iso($row->period_starts_at), 'ends_at' => $this->iso($row->period_ends_at)]]);
 
-        return response()->json(['bonuses' => $page, 'total_amount' => $this->decimal((clone $union)->sum('amount')), 'filters' => array_filter($filters)]);
+        $total = BigDecimal::of((string) (clone $union)->sum('amount'));
+        if ($type === 'invite') {
+            // A payout that includes the Hamkor bonus carried over at the import repeats legacy entries of the same list.
+            $carriedOver = DB::table('legacy_hamkor_balances')->join('users', 'users.id', '=', 'legacy_hamkor_balances.user_id')->whereNotNull('legacy_hamkor_balances.bonus_settlement_id');
+            $this->search($carriedOver, $filters['q'] ?? null);
+            $total = $total->minus((string) $carriedOver->sum('legacy_hamkor_balances.amount'));
+        }
+
+        return response()->json(['bonuses' => $page, 'total_amount' => $this->decimal($total), 'filters' => array_filter($filters)]);
     }
 
     /**

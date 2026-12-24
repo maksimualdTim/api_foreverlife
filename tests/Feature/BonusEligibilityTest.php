@@ -211,6 +211,70 @@ final class BonusEligibilityTest extends TestCase
         $this->assertSame(0, BonusPayout::where('type', 'invite')->count());
     }
 
+    private function legacyHamkor(User $user, string $amount, int $legacyId, string $source = 'users'): void
+    {
+        DB::table('legacy_hamkor_balances')->insert(['user_id' => $user->id, 'market' => $user->market, 'source' => $source, 'legacy_id' => $legacyId, 'amount' => $amount]);
+    }
+
+    public function test_the_unpaid_legacy_hamkor_bonus_is_paid_once_by_the_first_accrual_even_to_an_inactive_partner(): void
+    {
+        [$active, $inactive] = User::factory()->count(2)->create()->all();
+        $this->activate($active, 'B', '2027-10-14');
+        $this->pv(User::factory()->create(['sponsor_id' => $active->id]), '250', package: 'B');
+        $this->legacyHamkor($active, '51', 1);
+        $this->legacyHamkor($active, '11', 1, 'st');
+        $this->legacyHamkor($inactive, '40', 2);
+
+        $run = $this->settle('2026-10-16');
+        app(BonusSettlementService::class)->settle($this->tashkent('2026-10-16'));
+        $this->settle('2026-10-24');
+
+        // 51 and 11 from the legacy system with the new bonus of 10% of 250 in a single payout.
+        $this->assertSame(['87.00', '40.00'], [$active->fresh()->balance, $inactive->fresh()->balance]);
+        $this->assertSame('87.00', BonusPayout::where('user_id', $active->id)->where('type', 'invite')->sole()->amount);
+        $this->assertSame('127.00', $run->totals['invite']);
+        $this->assertSame(3, DB::table('legacy_hamkor_balances')->where('bonus_settlement_id', $run->id)->count());
+        $this->assertDatabaseHas('notifications', ['user_id' => $inactive->id, 'message' => 'Hamkor бонус: 40.00 у.е.']);
+    }
+
+    public function test_the_unpaid_legacy_hamkor_bonus_of_a_banned_partner_waits_for_the_unban(): void
+    {
+        $partner = User::factory()->create(['banned_at' => now()]);
+        $this->legacyHamkor($partner, '40', 1);
+
+        $this->settle('2026-10-16');
+        $this->assertSame('0.00', $partner->fresh()->balance);
+
+        $partner->forceFill(['banned_at' => null])->save();
+        $this->settle('2026-10-24');
+        $this->assertSame('40.00', $partner->fresh()->balance);
+    }
+
+    public function test_the_unpaid_legacy_hamkor_bonus_is_expected_income_until_it_is_paid(): void
+    {
+        [$active, $inactive] = User::factory()->count(2)->create()->all();
+        $this->activate($active, 'B', '2027-10-14');
+        $this->pv($active, '25');
+        $this->legacyHamkor($active, '40', 1);
+        $this->legacyHamkor($inactive, '11', 2);
+        $reconcile = fn () => app(ProjectionService::class)->reconcile(app(ActivityPeriodService::class)->at(), [$active->id, $inactive->id]);
+        $expected = function (): array {
+            $rows = collect($this->actingAs(User::factory()->create(['role' => 'admin']))->getJson('/api/v1/admin/users')->assertOk()->json('users.data'))->pluck('expectedIncome', 'id');
+
+            return $rows->map(fn (string $amount): float => (float) $amount)->all();
+        };
+        $reconcile();
+
+        $this->actingAs($active)->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.bonuses.invite', '40.00');
+        $this->actingAs($inactive)->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.bonuses', ['cashback' => '0.00', 'invite' => '11.00', 'binary' => '0.00', 'source' => 'projection']);
+        $this->assertSame([47.5, 11.0], [$expected()[$active->public_id], $expected()[$inactive->public_id]]);
+
+        $this->settle('2026-10-16');
+        $this->travel(1)->hours();
+        $reconcile();
+        $this->assertSame([7.5, 0.0], [$expected()[$active->public_id], $expected()[$inactive->public_id]]);
+    }
+
     public function test_cashback_needs_an_active_program_on_the_eighth(): void
     {
         [$expired, $renewed] = User::factory()->count(2)->create()->all();

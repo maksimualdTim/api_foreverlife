@@ -54,7 +54,10 @@ final class StatisticsReport
             'travels' => $rewards('travel'),
             'auto' => $rewards('auto'),
             'step' => $this->sum($legacy('step'), $payouts('binary')),
-            'invite' => $this->sum($legacy('invite'), $payouts('invite')),
+            // A payout that includes the Hamkor bonus carried over at the import repeats legacy entries counted already.
+            'invite' => $this->sum($legacy('invite'), $payouts('invite'), $byMonth($marketOf($range(DB::table('legacy_hamkor_balances')
+                ->join('bonus_settlements', 'bonus_settlements.id', '=', 'legacy_hamkor_balances.bonus_settlement_id')->join('activity_periods', 'activity_periods.id', '=', 'bonus_settlements.activity_period_id'),
+                'activity_periods.starts_at'), 'legacy_hamkor_balances.market'), 'activity_periods.starts_at', '-SUM(legacy_hamkor_balances.amount)')),
             'cashback' => $payouts('cashback'),
             'pool' => $payouts('pool'),
             'packages' => $packages('package_purchase'),

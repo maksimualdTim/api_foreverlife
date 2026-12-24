@@ -16,7 +16,7 @@ use Illuminate\Support\Facades\DB;
 
 final class DashboardService
 {
-    public function __construct(private readonly ShoppingRegion $regions, private readonly ProgramService $programs) {}
+    public function __construct(private readonly ShoppingRegion $regions, private readonly ProgramService $programs, private readonly BonusAccrualCalculator $calculator) {}
 
     private const BONUS_TYPES = ['cashback', 'invite', 'binary'];
 
@@ -102,14 +102,16 @@ final class DashboardService
 
     /**
      * Past periods show what was actually paid in them (several scheduled runs per period); the current period shows
-     * the bonuses still expected, which a partner without an active program does not receive.
+     * the bonuses still expected. A partner without an active program receives only the Hamkor bonus carried over at the import.
      *
      * @return array{cashback: string, invite: string, binary: string, source: 'payouts'|'projection'}
      */
     private function bonuses(User $user, ActivityPeriod $period, ?UserPeriodActivity $activity, bool $isCurrent): array
     {
         if ($isCurrent && $this->programs->activeProgram($user->id, now()) === null) {
-            return [...array_fill_keys(self::BONUS_TYPES, '0.00'), 'source' => 'projection'];
+            $hamkor = $this->calculator->legacyHamkor([$user->id])->reduce(fn (BigDecimal $sum, object $balance): BigDecimal => $sum->plus($balance->amount), BigDecimal::zero());
+
+            return [...array_fill_keys(self::BONUS_TYPES, '0.00'), 'invite' => (string) $hamkor->toScale(2), 'source' => 'projection'];
         }
         if (! $isCurrent) {
             $payouts = BonusPayout::where('activity_period_id', $period->id)->where('user_id', $user->id)

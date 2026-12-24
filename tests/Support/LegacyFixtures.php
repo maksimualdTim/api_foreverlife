@@ -14,9 +14,9 @@ trait LegacyFixtures
             config(["database.connections.$name" => ['driver' => 'sqlite', 'database' => ':memory:', 'prefix' => '']]);
             DB::purge($name);
             $db = DB::connection($name);
-            $db->statement('CREATE TABLE users (id INTEGER PRIMARY KEY, `key` TEXT, `group` INTEGER DEFAULT 1, username TEXT, userfam TEXT, login TEXT, password TEXT, ban INTEGER DEFAULT 1, ref TEXT DEFAULT 0, reg_date INTEGER, sum TEXT DEFAULT 0, gift_balance TEXT DEFAULT 0, ong_w TEXT DEFAULT 0, vip_int INTEGER DEFAULT 0, chap TEXT DEFAULT 0, ong TEXT DEFAULT 0, chap_w TEXT DEFAULT 0, vip TEXT DEFAULT 0)');
+            $db->statement('CREATE TABLE users (id INTEGER PRIMARY KEY, `key` TEXT, `group` INTEGER DEFAULT 1, username TEXT, userfam TEXT, login TEXT, password TEXT, ban INTEGER DEFAULT 1, ref TEXT DEFAULT 0, reg_date INTEGER, sum TEXT DEFAULT 0, gift_balance TEXT DEFAULT 0, wallet TEXT DEFAULT 0, ong_w TEXT DEFAULT 0, vip_int INTEGER DEFAULT 0, chap TEXT DEFAULT 0, ong TEXT DEFAULT 0, chap_w TEXT DEFAULT 0, vip TEXT DEFAULT 0)');
             $db->statement('CREATE TABLE za (id INTEGER PRIMARY KEY, `user` INTEGER, `sum` TEXT, hi TEXT)');
-            $db->statement('CREATE TABLE st (id INTEGER PRIMARY KEY, `user` INTEGER, name TEXT, `sum` TEXT, time TEXT)');
+            $db->statement('CREATE TABLE st (id INTEGER PRIMARY KEY, `user` INTEGER, ank INTEGER DEFAULT 0, nimaga INTEGER DEFAULT 0, ak INTEGER DEFAULT 1, name TEXT, `sum` TEXT, time TEXT)');
             $db->statement('CREATE TABLE forever_plus_orders (id INTEGER PRIMARY KEY, user_id INTEGER, subtotal TEXT, status TEXT, volume_included INTEGER)');
             $db->statement('CREATE TABLE forever_plus_volume_adjustments (id INTEGER PRIMARY KEY, user_id INTEGER, amount TEXT)');
             $db->statement('CREATE TABLE bolimlarga (id INTEGER PRIMARY KEY, name TEXT, sum TEXT)');
