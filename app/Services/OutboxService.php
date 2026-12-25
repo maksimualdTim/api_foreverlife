@@ -74,6 +74,14 @@ final class OutboxService
 
                 return;
             }
+            if ($event->type === 'expected_income') {
+                DB::transaction(function () use ($event): void {
+                    $this->projections->refreshExpectedIncome(app(ActivityPeriodService::class)->at());
+                    $event->update(['processed_at' => now(), 'last_error' => null]);
+                });
+
+                return;
+            }
             if ($event->type === 'rank_rewards') {
                 DB::transaction(function () use ($event): void {
                     app(RankRewardService::class)->grant(User::findOrFail($event->payload['user_id']), (int) $event->payload['from'], (int) $event->payload['to']);

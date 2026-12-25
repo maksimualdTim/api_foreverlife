@@ -14,6 +14,7 @@ use App\Repositories\TreeRepository;
 use App\Services\Tree\StatusService;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonImmutable;
+use Closure;
 use Illuminate\Support\Facades\DB;
 
 final class ProjectionService
@@ -67,22 +68,45 @@ final class ProjectionService
      */
     public function refreshPool(ActivityPeriod $period): void
     {
-        DB::transaction(function () use ($period): void {
-            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['mlm:period:'.$period->id]);
-            if (in_array($period->fresh()->status, ['calculating', 'settled'], true)) {
-                return;
-            }
+        $this->whileOpen($period, function () use ($period): void {
             $shares = $this->pool->shares($this->pool->calculate($period)['markets']);
-            // A participant may have no activity in the period yet. One of an earlier period's pool still has that share in the expected income.
-            $missing = User::where(fn ($query) => $query->whereIn('id', array_keys($shares))
-                ->orWhereIn('id', UserPeriodActivity::where('activity_period_id', '<>', $period->id)->where('pool', '>', 0)->select('user_id')))
-                ->whereNotIn('id', UserPeriodActivity::where('activity_period_id', $period->id)->select('user_id'))->orderBy('id')->pluck('id')->all();
-            foreach (array_chunk($missing, 500) as $ids) {
-                $this->refreshActivity($period, $ids);
-                $this->refreshBonuses($period, $ids);
-            }
+            // A participant may have no activity in the period yet.
+            $this->refreshProjections($period, User::whereIn('id', array_keys($shares))
+                ->whereNotIn('id', UserPeriodActivity::where('activity_period_id', $period->id)->select('user_id'))->orderBy('id')->pluck('id')->all());
             $this->storePool($period, $shares);
+        });
+    }
+
+    /** Recounts the expected income of everyone who has any, so an accrual takes what it paid or burned out of it. */
+    public function refreshExpectedIncome(ActivityPeriod $period): void
+    {
+        $this->whileOpen($period, function () use ($period): void {
+            $this->refreshProjections($period, User::where('expected_income', '<>', 0)->orderBy('id')->pluck('id')->all());
+        });
+    }
+
+    /** Runs the callback under the period's lock unless the period is closed. */
+    private function whileOpen(ActivityPeriod $period, Closure $callback): void
+    {
+        DB::transaction(function () use ($period, $callback): void {
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['mlm:period:'.$period->id]);
+            if (! in_array($period->fresh()->status, ['calculating', 'settled'], true)) {
+                $callback();
+            }
         }, attempts: 3);
+    }
+
+    /**
+     * Activity and expected bonuses of these users alone, without the volume their purchases give to others.
+     *
+     * @param  array<int>  $userIds
+     */
+    private function refreshProjections(ActivityPeriod $period, array $userIds): void
+    {
+        foreach (array_chunk($userIds, 500) as $ids) {
+            $this->refreshActivity($period, $ids);
+            $this->refreshBonuses($period, $ids);
+        }
     }
 
     /**

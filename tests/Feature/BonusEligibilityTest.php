@@ -14,6 +14,7 @@ use App\Models\UserProgram;
 use App\Models\VolumeContribution;
 use App\Services\ActivityPeriodService;
 use App\Services\BonusSettlementService;
+use App\Services\OfficeMaintenanceService;
 use App\Services\ProjectionService;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
@@ -393,6 +394,35 @@ final class BonusEligibilityTest extends TestCase
         $this->actingAs($partner)->getJson('/api/v1/dashboard')->assertOk()
             ->assertJsonPath('payouts.bonuses', ['cashback' => '30.00', 'invite' => '100.00', 'binary' => '500.00', 'pool' => '0.00', 'source' => 'projection']);
         $this->assertSame('630.00', $partner->fresh()->expected_income);
+    }
+
+    public function test_an_accrual_takes_what_it_paid_or_burned_out_of_the_expected_income(): void
+    {
+        [$partner, $expiring] = User::factory()->count(2)->create()->all();
+        $this->activate($partner, 'B', '2027-10-14');
+        $this->activate($expiring, 'B', '2026-10-15');
+        $this->matchedVolume($partner, '1000');
+        $this->matchedVolume($expiring, '1000');
+        $this->pv($partner, '100');
+        $referral = User::factory()->create(['sponsor_id' => $partner->id]);
+        $this->pv($referral, '250', package: 'B');
+        app(ProjectionService::class)->reconcile(app(ActivityPeriodService::class)->at(), [$partner->id, $expiring->id, $referral->id]);
+        // Step 12% of 1000, Hamkor 10% of 250 and the cashback of the partner's own 100 PV.
+        $this->assertSame(['175.00', '120.00'], [$partner->fresh()->expected_income, $expiring->fresh()->expected_income]);
+
+        $this->settle('2026-10-16');
+
+        // The cashback is still to be paid on the 8th.
+        $this->assertSame(['145.00', '30.00'], [$partner->fresh()->balance, $partner->fresh()->expected_income]);
+        $this->assertSame(['0.00', '0.00'], [$expiring->fresh()->balance, $expiring->fresh()->expected_income]);
+        app(OfficeMaintenanceService::class)->disable();
+        $this->actingAs($partner)->getJson('/api/v1/dashboard')->assertOk()
+            ->assertJsonPath('payouts.bonuses', ['cashback' => '30.00', 'invite' => '0.00', 'binary' => '0.00', 'pool' => '0.00', 'source' => 'projection']);
+
+        $this->settle('2026-11-08');
+
+        $this->assertSame(['30.00', '0.00'], [$partner->fresh()->gift_balance, $partner->fresh()->expected_income]);
+        $this->assertSame('0.00', $referral->fresh()->expected_income);
     }
 
     public function test_cashback_needs_an_active_program_on_the_eighth(): void

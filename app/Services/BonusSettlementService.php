@@ -109,11 +109,13 @@ final class BonusSettlementService
                 if ($this->isGiftRun($runAt)) {
                     ActivityPeriod::whereKey($run->activity_period_id)->update(['status' => 'settled']);
                 }
+                $this->outbox->record('settlement:'.$run->id.':expected_income', 'expected_income', ['settlement_id' => $run->id]);
                 $this->outbox->record('settlement:'.$run->id.':completed', 'settlement_completed', ['settlement_id' => $run->id]);
                 if (BonusPayout::where('bonus_settlement_id', $run->id)->where('type', 'pool')->exists()) {
                     $this->outbox->record('settlement:'.$run->id.':pool_report', 'pool_report', ['settlement_id' => $run->id]);
                 }
             });
+            $this->deliver($run, 'expected_income');
             $this->deliver($run, 'completed');
             if (OutboxEvent::where('event_key', 'settlement:'.$run->id.':pool_report')->exists()) {
                 $this->deliver($run, 'pool_report');
