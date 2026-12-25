@@ -18,7 +18,8 @@ use Illuminate\Support\Facades\DB;
 
 final class ProjectionService
 {
-    public function __construct(private readonly TreeRepository $tree, private readonly StatusService $ranks, private readonly ProgramService $programs, private readonly BonusAccrualCalculator $calculator) {}
+    public function __construct(private readonly TreeRepository $tree, private readonly StatusService $ranks, private readonly ProgramService $programs, private readonly BonusAccrualCalculator $calculator,
+        private readonly PoolBonusCalculator $pool) {}
 
     /**
      * @param  array<int>|null  $purchaserIds  null is reserved for explicit reconciliation/final settlement.
@@ -58,6 +59,51 @@ final class ProjectionService
             $qualified = UserPeriodActivity::where('activity_period_id', $period->id)->whereIn('user_id', $contributors)->where('is_active', true)->where('personal_pv', '>', 0)->pluck('user_id')->all();
             $this->ranks->recalculate($contributors, $qualified);
         }, attempts: 3);
+    }
+
+    /**
+     * Refreshes the expected pool bonus of an open period. A purchase anywhere in a network changes the share of each of its
+     * participants, so this is done for everyone at once on a schedule and not with every purchase.
+     */
+    public function refreshPool(ActivityPeriod $period): void
+    {
+        DB::transaction(function () use ($period): void {
+            DB::select('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', ['mlm:period:'.$period->id]);
+            if (in_array($period->fresh()->status, ['calculating', 'settled'], true)) {
+                return;
+            }
+            $shares = $this->pool->shares($this->pool->calculate($period)['markets']);
+            // A participant may have no activity in the period yet. One of an earlier period's pool still has that share in the expected income.
+            $missing = User::where(fn ($query) => $query->whereIn('id', array_keys($shares))
+                ->orWhereIn('id', UserPeriodActivity::where('activity_period_id', '<>', $period->id)->where('pool', '>', 0)->select('user_id')))
+                ->whereNotIn('id', UserPeriodActivity::where('activity_period_id', $period->id)->select('user_id'))->orderBy('id')->pluck('id')->all();
+            foreach (array_chunk($missing, 500) as $ids) {
+                $this->refreshActivity($period, $ids);
+                $this->refreshBonuses($period, $ids);
+            }
+            $this->storePool($period, $shares);
+        }, attempts: 3);
+    }
+
+    /**
+     * Records the pool shares of a period; partners without one get zero.
+     *
+     * @param  array<int, string>  $shares
+     */
+    public function storePool(ActivityPeriod $period, array $shares): void
+    {
+        $activities = UserPeriodActivity::where('activity_period_id', $period->id)
+            ->where(fn ($query) => $query->where('pool', '>', 0)->orWhereIn('user_id', array_keys($shares)))->orderBy('user_id')->get();
+        foreach ($activities as $activity) {
+            $share = $shares[$activity->user_id] ?? '0.00';
+            if (BigDecimal::of($activity->pool)->isEqualTo($share)) {
+                continue;
+            }
+            $activity->update(['pool' => $share]);
+            if ($this->isCurrent($period)) {
+                $this->updateExpectedIncome($activity->user_id, $activity->only(['cashback', 'invite', 'binary', 'pool']));
+            }
+        }
     }
 
     /**
@@ -155,7 +201,7 @@ final class ProjectionService
         $branches = VolumeContribution::where('activity_period_id', $period->id)->whereIn('ancestor_id', $ids)->groupBy('ancestor_id')
             ->selectRaw("ancestor_id, COALESCE(SUM(with_upgrade) FILTER (WHERE side='left'),0) AS l, COALESCE(SUM(with_upgrade) FILTER (WHERE side='right'),0) AS r, COALESCE(SUM(without_upgrade) FILTER (WHERE side='left'),0) AS lw, COALESCE(SUM(without_upgrade) FILTER (WHERE side='right'),0) AS rw")
             ->get()->keyBy('ancestor_id');
-        $isCurrent = $period->starts_at->lessThanOrEqualTo(now()) && $period->ends_at->greaterThan(now());
+        $isCurrent = $this->isCurrent($period);
         $gift = $this->calculator->gift($ids, $period->starts_at, $period->ends_at, $period->cashback_tiers ?? []);
         $binary = $isCurrent ? $this->calculator->binary($ids, now()) : [];
         $invite = [];
@@ -176,13 +222,24 @@ final class ProjectionService
                 'binary' => $step, 'recalculated_at' => now()];
             $updates[] = ['user_id' => $activity->user_id, 'activity_period_id' => $period->id, ...$values];
             if ($isCurrent) {
-                $expected = (string) BigDecimal::of($values['cashback'])->plus($values['invite'])->plus($values['binary']);
-                DB::table('users')->where('id', $activity->user_id)->where('expected_income', '<>', $expected)->update(['expected_income' => $expected]);
+                $this->updateExpectedIncome($activity->user_id, [$values['cashback'], $values['invite'], $values['binary'], $activity->pool]);
             }
         }
         if ($updates !== []) {
             UserPeriodActivity::upsert($updates, ['user_id', 'activity_period_id'], ['left_pv', 'right_pv', 'left_pv_without_upgrade', 'right_pv_without_upgrade', 'cashback', 'invite', 'binary', 'recalculated_at']);
         }
+    }
+
+    private function isCurrent(ActivityPeriod $period): bool
+    {
+        return $period->starts_at->lessThanOrEqualTo(now()) && $period->ends_at->greaterThan(now());
+    }
+
+    /** @param  array<string>  $bonuses */
+    private function updateExpectedIncome(int $userId, array $bonuses): void
+    {
+        $expected = (string) array_reduce($bonuses, fn (BigDecimal $sum, string $bonus): BigDecimal => $sum->plus($bonus), BigDecimal::zero());
+        DB::table('users')->where('id', $userId)->where('expected_income', '<>', $expected)->update(['expected_income' => $expected]);
     }
 
     /** Activity is shown as of now for the current period, otherwise as of the period's last moment. */

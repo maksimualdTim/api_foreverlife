@@ -20,6 +20,9 @@ final class RecalculateBonuses extends Command
         $period = $this->option('period') === null ? $periods->at() : ActivityPeriod::findOrFail($this->option('period'));
         $users = array_map('intval', $this->option('user'));
         $projections->reconcile($period, $users === [] ? null : $users);
+        if ($users === []) {
+            $projections->refreshPool($period);
+        }
 
         return self::SUCCESS;
     }

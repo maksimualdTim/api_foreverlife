@@ -43,7 +43,7 @@ final class OfficeDashboardPeriodsTest extends TestCase
             ->assertJsonPath('payouts.period.id', $current->id)
             ->assertJsonPath('payouts.period.month', 10)
             ->assertJsonPath('payouts.period.year', 2026)
-            ->assertJsonPath('payouts.bonuses', ['cashback' => '10.00', 'invite' => '5.00', 'binary' => '20.50', 'source' => 'projection'])
+            ->assertJsonPath('payouts.bonuses', ['cashback' => '10.00', 'invite' => '5.00', 'binary' => '20.50', 'pool' => '0.00', 'source' => 'projection'])
             ->assertJsonPath('payouts.activity.left_pv', '100.00')
             ->assertJsonPath('payouts.activity.right_pv', '250.00')
             ->assertJsonCount(2, 'payouts.periods')
@@ -67,7 +67,7 @@ final class OfficeDashboardPeriodsTest extends TestCase
             ->assertJsonPath('payouts.isCurrent', false)
             ->assertJsonPath('payouts.period.id', $past->id)
             ->assertJsonPath('payouts.period.status', 'settled')
-            ->assertJsonPath('payouts.bonuses', ['cashback' => '7.50', 'invite' => '0.00', 'binary' => '12.00', 'source' => 'payouts'])
+            ->assertJsonPath('payouts.bonuses', ['cashback' => '7.50', 'invite' => '0.00', 'binary' => '12.00', 'pool' => '0.00', 'source' => 'payouts'])
             ->assertJsonPath('payouts.activity.left_pv', '40.00')
             ->assertJsonPath('payouts.activity.right_pv', '60.00')
             ->assertJsonCount(2, 'payouts.periods');
@@ -81,7 +81,7 @@ final class OfficeDashboardPeriodsTest extends TestCase
 
         $this->actingAs($user)->getJson('/api/v1/dashboard?period='.$past->id)->assertOk()
             ->assertJsonPath('payouts.period.id', $past->id)
-            ->assertJsonPath('payouts.bonuses', ['cashback' => '0.00', 'invite' => '0.00', 'binary' => '0.00', 'source' => 'projection']);
+            ->assertJsonPath('payouts.bonuses', ['cashback' => '0.00', 'invite' => '0.00', 'binary' => '0.00', 'pool' => '0.00', 'source' => 'projection']);
     }
 
     public function test_unsettled_past_period_shows_its_projection_without_queueing_a_recalculation(): void
@@ -95,13 +95,13 @@ final class OfficeDashboardPeriodsTest extends TestCase
         $this->actingAs($user)->getJson('/api/v1/dashboard?period='.$past->id)->assertOk()
             ->assertJsonPath('payouts.isCurrent', false)
             ->assertJsonPath('payouts.period.id', $past->id)
-            ->assertJsonPath('payouts.bonuses', ['cashback' => '4.00', 'invite' => '6.00', 'binary' => '8.00', 'source' => 'projection'])
+            ->assertJsonPath('payouts.bonuses', ['cashback' => '4.00', 'invite' => '6.00', 'binary' => '8.00', 'pool' => '0.00', 'source' => 'projection'])
             ->assertJsonPath('payouts.activity.right_pv', '20.00');
 
         $this->actingAs($user)->getJson('/api/v1/dashboard?period='.$older->id)->assertOk()
             ->assertJsonPath('payouts.period.id', $older->id)
             ->assertJsonPath('payouts.activity', null)
-            ->assertJsonPath('payouts.bonuses', ['cashback' => '0.00', 'invite' => '0.00', 'binary' => '0.00', 'source' => 'projection'])
+            ->assertJsonPath('payouts.bonuses', ['cashback' => '0.00', 'invite' => '0.00', 'binary' => '0.00', 'pool' => '0.00', 'source' => 'projection'])
             ->assertJsonPath('payouts.periods.1.id', $past->id)
             ->assertJsonPath('payouts.periods.2.id', $older->id);
 

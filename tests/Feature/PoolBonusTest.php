@@ -7,6 +7,7 @@ namespace Tests\Feature;
 use App\Enums\PartnerRank;
 use App\Models\BonusPayout;
 use App\Models\User;
+use App\Models\UserPeriodActivity;
 use App\Services\ActivityPeriodService;
 use App\Services\BonusSettlementService;
 use App\Services\OfficeMaintenanceService;
@@ -114,6 +115,64 @@ final class PoolBonusTest extends TestCase
             [$payouts[1][1], $payouts[1][3], $payouts[1][4], $payouts[1][5], (int) $payouts[1][6], (float) $payouts[1][11]]);
         $this->assertSame(['Итого', 387.73], [$payouts[4][0], (float) $payouts[4][11]]);
         $this->assertSame(['Серебро', 258.5, 3, 86.16], array_map(fn ($value) => is_numeric($value) ? $value + 0 : $value, array_values(array_intersect_key($book->getSheetByName('Фонды')->toArray(null, false, false)[1], array_flip([0, 4, 5, 6])))));
+    }
+
+    /** @return array<string, string> the expected income of the network's partners in the admin list, the highest first */
+    private function expectedIncome(): array
+    {
+        $rows = $this->actingAs(User::factory()->create(['role' => 'admin', 'first_name' => 'admin']))->getJson('/api/v1/admin/users?sort=expected_income&direction=desc')->assertOk()->json('users.data');
+
+        return array_intersect_key(array_column($rows, 'expectedIncome', 'firstName'), array_flip(['gold', 'silver', 'platinum', 'sleeping']));
+    }
+
+    public function test_the_expected_income_includes_the_pool_bonus_and_follows_purchases_of_the_whole_network(): void
+    {
+        $this->network();
+        $this->artisan('bonuses:recalculate')->assertSuccessful();
+
+        // The cashback of their own 25 PV is 7.50; the pool shares are those the accrual on the 8th would pay now.
+        $this->actingAs($this->users['gold'])->getJson('/api/v1/dashboard')->assertOk()
+            ->assertJsonPath('payouts.bonuses', ['cashback' => '7.50', 'invite' => '0.00', 'binary' => '0.00', 'pool' => '215.41', 'source' => 'projection'])
+            ->assertJsonPath('payouts.total', '222.91');
+        $this->assertSame(['gold' => '222.91', 'platinum' => '93.66', 'silver' => '93.66', 'sleeping' => '0'], $this->expectedIncome());
+
+        // A purchase outside of the participants' teams changes their shares at the next refresh: 2% and 1% of 13 925.
+        $outsider = User::factory()->create();
+        $this->pv($outsider, '1000');
+        app(ProjectionService::class)->reconcile(app(ActivityPeriodService::class)->at(), [$outsider->id, $this->users['gold']->id]);
+        $this->assertSame('222.91', $this->users['gold']->fresh()->expected_income);
+        $this->users['platinum']->forceFill(['banned_at' => now()])->save();
+        // A participant may have no activity row in the period yet.
+        UserPeriodActivity::where('user_id', $this->users['silver']->id)->delete();
+        $this->artisan('bonuses:refresh-pool')->assertSuccessful();
+        $this->artisan('bonuses:refresh-pool')->assertSuccessful();
+
+        $this->assertSame(['gold' => '286.00', 'silver' => '146.75', 'sleeping' => '0', 'platinum' => '0'], $this->expectedIncome());
+        $this->assertSame('7.50', $this->users['platinum']->fresh()->expected_income);
+    }
+
+    public function test_a_closed_period_shows_the_paid_pool_bonus_and_the_new_one_starts_without_it(): void
+    {
+        $this->network();
+        $this->artisan('bonuses:recalculate')->assertSuccessful();
+        $closed = app(ActivityPeriodService::class)->at();
+        // The last purchase before the accrual is not in the forecast yet.
+        $this->pv(User::factory()->create(), '1000');
+        config(['services.telegram.bot_token' => 'test', 'services.telegram.transfers_chat_id' => '-123']);
+        Http::fake(['https://api.telegram.org/bottest/*' => Http::response(['ok' => true])]);
+        $this->travelTo(CarbonImmutable::parse('2026-12-08 00:00', 'Asia/Tashkent'));
+        app(BonusSettlementService::class)->settle(CarbonImmutable::parse('2026-12-08', 'Asia/Tashkent'));
+        app(OfficeMaintenanceService::class)->disable();
+        $gold = $this->users['gold'];
+
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $gold->id, 'activity_period_id' => $closed->id, 'pool' => '232.08']);
+        $this->actingAs($gold)->getJson('/api/v1/dashboard?period='.$closed->id)->assertOk()
+            ->assertJsonPath('payouts.bonuses.pool', '232.08')->assertJsonPath('payouts.bonuses.source', 'payouts');
+
+        $this->artisan('bonuses:refresh-pool')->assertSuccessful();
+        $this->assertSame('0.00', $gold->fresh()->expected_income);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $gold->id, 'activity_period_id' => $closed->id, 'pool' => '232.08']);
+        $this->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.bonuses.pool', '0.00')->assertJsonPath('payouts.total', '0.00');
     }
 
     public function test_linear_tree_shows_team_pv_by_branch_loads_levels_on_demand_and_reports_pool_progress(): void

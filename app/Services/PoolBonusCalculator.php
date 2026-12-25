@@ -192,6 +192,26 @@ final class PoolBonusCalculator
     }
 
     /**
+     * What every participant receives from all of their tiers together.
+     *
+     * @param  array<string, array{tiers: list<array{share: string, participants: list<int>}>}>  $markets  the networks from calculate()
+     * @return array<int, string>
+     */
+    public function shares(array $markets): array
+    {
+        $shares = [];
+        foreach ($markets as ['tiers' => $tiers]) {
+            foreach ($tiers as $tier) {
+                foreach ($tier['participants'] as $userId) {
+                    $shares[$userId] = (string) BigDecimal::of($shares[$userId] ?? '0.00')->plus($tier['share']);
+                }
+            }
+        }
+
+        return $shares;
+    }
+
+    /**
      * @param  array<int, list<int>>  $participants
      * @return list<array{rank: int, minimum: string, rate: string, fund: string, share: string, participants: list<int>}>
      */

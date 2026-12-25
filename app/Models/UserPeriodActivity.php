@@ -18,7 +18,7 @@ final class UserPeriodActivity extends Model
 
     protected function casts(): array
     {
-        return ['personal_pv' => 'decimal:2', 'personal_pv_without_upgrade' => 'decimal:2', 'left_pv' => 'decimal:2', 'right_pv' => 'decimal:2', 'left_pv_without_upgrade' => 'decimal:2', 'right_pv_without_upgrade' => 'decimal:2', 'cashback' => 'decimal:2', 'invite' => 'decimal:2', 'binary' => 'decimal:2', 'is_active' => 'boolean', 'expires_at' => 'immutable_datetime', 'recalculated_at' => 'immutable_datetime'];
+        return ['personal_pv' => 'decimal:2', 'personal_pv_without_upgrade' => 'decimal:2', 'left_pv' => 'decimal:2', 'right_pv' => 'decimal:2', 'left_pv_without_upgrade' => 'decimal:2', 'right_pv_without_upgrade' => 'decimal:2', 'cashback' => 'decimal:2', 'invite' => 'decimal:2', 'binary' => 'decimal:2', 'pool' => 'decimal:2', 'is_active' => 'boolean', 'expires_at' => 'immutable_datetime', 'recalculated_at' => 'immutable_datetime'];
     }
 
     public function period(): BelongsTo

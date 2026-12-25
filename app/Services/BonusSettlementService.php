@@ -191,6 +191,7 @@ final class BonusSettlementService
     private function calculatePool(BonusSettlement $run, ActivityPeriod $period): void
     {
         $pool = $this->pool->calculate($period);
+        $this->projections->storePool($period, $this->pool->shares($pool['markets']));
         foreach ($pool['markets'] as $market => ['company_pv' => $companyPv, 'tiers' => $tiers]) {
             foreach ($tiers as $tier) {
                 PoolBonusFund::create(['bonus_settlement_id' => $run->id, 'activity_period_id' => $period->id, 'market' => $market, 'rank' => $tier['rank'], 'minimum_branch_pv' => $tier['minimum'],

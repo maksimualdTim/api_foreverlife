@@ -18,7 +18,7 @@ final class DashboardService
 {
     public function __construct(private readonly ShoppingRegion $regions, private readonly ProgramService $programs, private readonly BonusAccrualCalculator $calculator) {}
 
-    private const BONUS_TYPES = ['cashback', 'invite', 'binary'];
+    private const BONUS_TYPES = ['cashback', 'invite', 'binary', 'pool'];
 
     private const PAST_PERIODS_LIMIT = 36;
 
@@ -38,7 +38,7 @@ final class DashboardService
         }
 
         $bonuses = $this->bonuses($user, $period, $activity, $isCurrent);
-        $total = BigDecimal::of($bonuses['cashback'])->plus($bonuses['invite'])->plus($bonuses['binary']);
+        $total = BigDecimal::of($bonuses['cashback'])->plus($bonuses['invite'])->plus($bonuses['binary'])->plus($bonuses['pool']);
         $region = $this->regions->present($request);
         $personalPv = BigDecimal::of($activity?->personal_pv ?? '0');
         $leftPv = BigDecimal::of($activity?->left_pv ?? '0');
@@ -104,7 +104,7 @@ final class DashboardService
      * Past periods show what was actually paid in them (several scheduled runs per period); the current period shows
      * the bonuses still expected. A partner without an active program receives only the Hamkor bonus carried over at the import.
      *
-     * @return array{cashback: string, invite: string, binary: string, source: 'payouts'|'projection'}
+     * @return array{cashback: string, invite: string, binary: string, pool: string, source: 'payouts'|'projection'}
      */
     private function bonuses(User $user, ActivityPeriod $period, ?UserPeriodActivity $activity, bool $isCurrent): array
     {

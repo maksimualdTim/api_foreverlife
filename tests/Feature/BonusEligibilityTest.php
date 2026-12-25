@@ -288,7 +288,7 @@ final class BonusEligibilityTest extends TestCase
         $reconcile();
 
         $this->actingAs($active)->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.bonuses.invite', '40.00');
-        $this->actingAs($inactive)->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.bonuses', ['cashback' => '0.00', 'invite' => '11.00', 'binary' => '0.00', 'source' => 'projection']);
+        $this->actingAs($inactive)->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.bonuses', ['cashback' => '0.00', 'invite' => '11.00', 'binary' => '0.00', 'pool' => '0.00', 'source' => 'projection']);
         $this->assertSame([47.5, 11.0], [$expected()[$active->public_id], $expected()[$inactive->public_id]]);
 
         $this->settle('2026-10-16');
@@ -391,7 +391,7 @@ final class BonusEligibilityTest extends TestCase
         app(ProjectionService::class)->reconcile(app(ActivityPeriodService::class)->at(), [$partner->id]);
 
         $this->actingAs($partner)->getJson('/api/v1/dashboard')->assertOk()
-            ->assertJsonPath('payouts.bonuses', ['cashback' => '30.00', 'invite' => '100.00', 'binary' => '500.00', 'source' => 'projection']);
+            ->assertJsonPath('payouts.bonuses', ['cashback' => '30.00', 'invite' => '100.00', 'binary' => '500.00', 'pool' => '0.00', 'source' => 'projection']);
         $this->assertSame('630.00', $partner->fresh()->expected_income);
     }
 
