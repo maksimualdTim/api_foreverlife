@@ -33,6 +33,9 @@ final class ProgramService
     /** @var array<string, string> Hamkor bonus rate (%) by the sponsor's package. */
     private const HAMKOR_RATES = ['A' => '8', 'B' => '10', 'C' => '10'];
 
+    /** @var array<string, string> The most one accrual pays as the step and Hamkor bonuses together, by the recipient's package. */
+    private const PAYOUT_LIMITS = ['A' => '600', 'B' => '4000', 'C' => '4000'];
+
     public function __construct(private readonly ActivityPeriodService $periods) {}
 
     /** Query bindings carry no offset, so moments are always compared in UTC. */
@@ -51,6 +54,12 @@ final class ProgramService
     public static function hamkorRate(string $program): string
     {
         return self::HAMKOR_RATES[$program];
+    }
+
+    /** @param 'A'|'B'|'C' $program */
+    public static function payoutLimit(string $program): string
+    {
+        return self::PAYOUT_LIMITS[$program];
     }
 
     /**

@@ -109,7 +109,8 @@ final class BonusAccrualCalculator
 
     /**
      * Hamkor bonus the legacy system had not paid out by the import. It was earned under the legacy rules, so the next accrual
-     * pays it in full whether or not the partner is active; banned partners get it after they are unbanned.
+     * pays it whether or not the partner is active, within the payout limit of the package if there is one; banned partners get
+     * it after they are unbanned.
      *
      * @param  array<int>|null  $userIds
      * @return Collection<int, object{id: int, user_id: int, market: string, source: string, legacy_id: int, amount: string}>
@@ -119,6 +120,30 @@ final class BonusAccrualCalculator
         return DB::table('legacy_hamkor_balances')->whereNull('bonus_settlement_id')->when($userIds !== null, fn ($query) => $query->whereIn('user_id', $userIds))
             ->whereExists(fn (Builder $query) => $this->payable($query, 'legacy_hamkor_balances.user_id'))->orderBy('id')
             ->when($lock, fn ($query) => $query->lockForUpdate())->get(['id', 'user_id', 'market', 'source', 'legacy_id', 'amount']);
+    }
+
+    /**
+     * What one accrual pays of the partner's step and Hamkor bonuses: together they are limited by the package, and the limit
+     * goes to the amounts in the given order. The rest is never paid. Without a package there is no limit.
+     *
+     * @param  'A'|'B'|'C'|null  $program
+     * @param  list<string>  $amounts
+     * @return list<string>
+     */
+    public function withinPayoutLimit(?string $program, array $amounts): array
+    {
+        if ($program === null) {
+            return $amounts;
+        }
+        $left = BigDecimal::of(ProgramService::payoutLimit($program));
+        $paid = [];
+        foreach ($amounts as $amount) {
+            $part = BigDecimal::min($amount, $left);
+            $left = $left->minus($part);
+            $paid[] = (string) $part->toScale(2);
+        }
+
+        return $paid;
     }
 
     /**

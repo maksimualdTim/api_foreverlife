@@ -6,6 +6,7 @@ namespace Tests\Feature;
 
 use App\Enums\PartnerRank;
 use App\Models\BinaryTreeNode;
+use App\Models\BonusAccrual;
 use App\Models\BonusPayout;
 use App\Models\BonusSettlement;
 use App\Models\User;
@@ -18,10 +19,11 @@ use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\LazilyRefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use PHPUnit\Framework\Attributes\TestWith;
 use Tests\Support\CommerceFixtures;
 use Tests\TestCase;
 
-/** Who receives the scheduled bonuses: only partners active on the accrual date and not banned. */
+/** Who receives the scheduled bonuses (only partners active on the accrual date and not banned) and how much one accrual pays at most. */
 final class BonusEligibilityTest extends TestCase
 {
     use CommerceFixtures;
@@ -293,6 +295,104 @@ final class BonusEligibilityTest extends TestCase
         $this->travel(1)->hours();
         $reconcile();
         $this->assertSame([7.5, 0.0], [$expected()[$active->public_id], $expected()[$inactive->public_id]]);
+    }
+
+    /** Leaves the partner this much matched step volume to be paid by the next accrual. */
+    private function matchedVolume(User $user, string $volume): void
+    {
+        BinaryTreeNode::create(['user_id' => $user->id]);
+        DB::table('binary_tree_volumes')->insert(['user_id' => $user->id, 'step_left_volume' => $volume, 'step_right_volume' => $volume]);
+    }
+
+    /** @param 'A'|'B'|'C' $program */
+    #[TestWith(['A', '7500', '600.00', '0.00'], 'Start, exactly the limit')]
+    #[TestWith(['A', '100000', '600.00', '7400.00'], 'Start')]
+    #[TestWith(['B', '100000', '4000.00', '8000.00'], 'Pro')]
+    #[TestWith(['C', '100000', '4000.00', '8000.00'], 'Elite')]
+    public function test_one_accrual_pays_no_more_than_the_limit_of_the_package_and_the_rest_burns(string $program, string $volume, string $paid, string $overLimit): void
+    {
+        $partner = User::factory()->create();
+        $this->activate($partner, $program, '2027-10-14');
+        $this->matchedVolume($partner, $volume);
+
+        $run = $this->settle('2026-10-16');
+        $this->settle('2026-10-24');
+
+        $this->assertSame($paid, $partner->fresh()->balance);
+        $this->assertSame($paid, $run->totals['binary']);
+        $this->assertDatabaseHas('bonus_accruals', ['bonus_settlement_id' => $run->id, 'user_id' => $partner->id, 'type' => 'binary', 'over_limit_amount' => $overLimit]);
+        $this->stepVolumes($partner, $volume, $volume, $volume);
+    }
+
+    public function test_the_step_and_hamkor_bonuses_share_the_limit_of_each_accrual_and_the_step_bonus_goes_first(): void
+    {
+        $partner = User::factory()->create();
+        $this->activate($partner, 'A', '2027-10-14');
+        $this->matchedVolume($partner, '6250');
+        $this->pv(User::factory()->create(['sponsor_id' => $partner->id]), '1000', package: 'B');
+        $this->legacyHamkor($partner, '50', 1);
+
+        $run = $this->settle('2026-10-16');
+
+        // Step 8% of 6250 is 500. Of the Hamkor bonus, 8% of 1000 and 50 from the legacy system, 100 is left.
+        $this->assertSame('600.00', $partner->fresh()->balance);
+        $this->assertSame(['500.00', '100.00'], [$run->totals['binary'], $run->totals['invite']]);
+        $this->assertSame(['0.00', '0.00', '30.00'], BonusAccrual::orderBy('id')->pluck('over_limit_amount')->all());
+        $this->assertDatabaseHas('notifications', ['user_id' => $partner->id, 'message' => 'Hamkor бонус: 100.00 у.е.']);
+
+        // The next accrual has its own limit and does not pay what was over the previous one.
+        $this->travel(1)->hours();
+        $this->pv(User::factory()->create(['sponsor_id' => $partner->id]), '250', package: 'B');
+        $this->settle('2026-10-24');
+        $this->assertSame('620.00', $partner->fresh()->balance);
+    }
+
+    public function test_a_hamkor_bonus_wholly_over_the_limit_is_not_paid_later_and_the_cashback_has_no_limit(): void
+    {
+        $partner = User::factory()->create();
+        $this->activate($partner, 'A', '2027-10-14');
+        $this->pv($partner, '100');
+        $this->pv(User::factory()->create(['sponsor_id' => $partner->id]), '250', package: 'B');
+        $this->travelTo($this->tashkent('2026-11-01 12:00'));
+        $this->matchedVolume($partner, '10000');
+        $this->pv(User::factory()->create(['sponsor_id' => $partner->id]), '250', package: 'B');
+
+        $run = $this->settle('2026-11-08');
+        $this->settle('2026-11-16');
+
+        $this->assertSame(['600.00', '30.00'], [$partner->fresh()->balance, $partner->fresh()->gift_balance]);
+        $this->assertSame(['600.00', '0.00'], [$run->totals['binary'], $run->totals['invite']]);
+        $this->assertSame(0, BonusPayout::where('type', 'invite')->count());
+        $this->assertSame(['20.00', '20.00'], BonusAccrual::where('type', 'invite')->pluck('over_limit_amount')->all());
+    }
+
+    public function test_the_hamkor_bonus_paid_after_an_unban_is_limited_by_the_package_it_was_earned_with(): void
+    {
+        $sponsor = User::factory()->create();
+        $this->activate($sponsor, 'A', '2026-10-20');
+        $this->pv(User::factory()->create(['sponsor_id' => $sponsor->id]), '10000', package: 'B');
+        $sponsor->forceFill(['banned_at' => now()])->save();
+        $this->settle('2026-10-16');
+        $sponsor->forceFill(['banned_at' => null])->save();
+
+        $this->settle('2026-10-24');
+
+        $this->assertSame('600.00', $sponsor->fresh()->balance);
+    }
+
+    public function test_the_expected_income_is_shown_within_the_payout_limit(): void
+    {
+        $partner = User::factory()->create();
+        $this->activate($partner, 'A', '2027-10-14');
+        $this->matchedVolume($partner, '6250');
+        $this->pv($partner, '100');
+        $this->legacyHamkor($partner, '150', 1);
+
+        app(ProjectionService::class)->reconcile(app(ActivityPeriodService::class)->at(), [$partner->id]);
+
+        $this->actingAs($partner)->getJson('/api/v1/dashboard')->assertOk()
+            ->assertJsonPath('payouts.bonuses', ['cashback' => '30.00', 'invite' => '100.00', 'binary' => '500.00', 'source' => 'projection']);
+        $this->assertSame('630.00', $partner->fresh()->expected_income);
     }
 
     public function test_cashback_needs_an_active_program_on_the_eighth(): void

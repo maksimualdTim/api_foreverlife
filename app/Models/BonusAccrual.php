@@ -17,6 +17,6 @@ final class BonusAccrual extends Model
 
     protected function casts(): array
     {
-        return ['amount' => 'decimal:2', 'calculation' => 'array', 'created_at' => 'immutable_datetime'];
+        return ['amount' => 'decimal:2', 'over_limit_amount' => 'decimal:2', 'calculation' => 'array', 'created_at' => 'immutable_datetime'];
     }
 }

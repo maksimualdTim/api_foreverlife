@@ -165,13 +165,15 @@ final class ProjectionService
         foreach ($isCurrent ? $this->calculator->legacyHamkor($ids) : [] as $balance) {
             $invite[$balance->user_id] = (string) BigDecimal::of($invite[$balance->user_id] ?? '0')->plus($balance->amount);
         }
+        $programs = $isCurrent ? $this->programs->activeAt($ids, now()) : [];
         $updates = [];
         foreach (UserPeriodActivity::where('activity_period_id', $period->id)->whereIn('user_id', $ids)->get() as $activity) {
+            [$step, $hamkor] = $this->calculator->withinPayoutLimit($programs[$activity->user_id]->program ?? null, [$binary[$activity->user_id]['amount'] ?? '0.00', $invite[$activity->user_id] ?? '0.00']);
             $branch = $branches->get($activity->user_id);
             $values = ['left_pv' => (string) ($branch?->l ?? '0'), 'right_pv' => (string) ($branch?->r ?? '0'),
                 'left_pv_without_upgrade' => (string) ($branch?->lw ?? '0'), 'right_pv_without_upgrade' => (string) ($branch?->rw ?? '0'),
-                'cashback' => $gift[$activity->user_id]['amount'] ?? '0.00', 'invite' => (string) BigDecimal::of($invite[$activity->user_id] ?? '0')->toScale(2),
-                'binary' => $binary[$activity->user_id]['amount'] ?? '0.00', 'recalculated_at' => now()];
+                'cashback' => $gift[$activity->user_id]['amount'] ?? '0.00', 'invite' => (string) BigDecimal::of($hamkor)->toScale(2),
+                'binary' => $step, 'recalculated_at' => now()];
             $updates[] = ['user_id' => $activity->user_id, 'activity_period_id' => $period->id, ...$values];
             if ($isCurrent) {
                 $expected = (string) BigDecimal::of($values['cashback'])->plus($values['invite'])->plus($values['binary']);
