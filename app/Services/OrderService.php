@@ -75,7 +75,8 @@ final class OrderService
             if ($wallet === WalletType::GiftBalance && $quote['has_upgrade']) {
                 $this->invalid('wallet', 'upgradeRegularOnly');
             }
-            $pv = $wallet === WalletType::GiftBalance ? '0.00' : $quote['pv'];
+            $earnsPv = $wallet === WalletType::RegularBalance && $this->programs->earnsPv($user->id, $quote['lines'], $purchasedAt);
+            $pv = $earnsPv ? $quote['pv'] : '0.00';
             $types = array_unique(array_column($quote['lines'], 'type'));
             $order = Order::create(['public_id' => (string) Str::ulid(), 'user_id' => $user->id, 'idempotency_key' => $data['idempotency_key'], 'request_hash' => $hash,
                 'type' => count($types) === 1 ? reset($types) : 'mixed_purchase', 'wallet' => $wallet->value, 'market' => $user->shoppingMarket(),
@@ -86,8 +87,8 @@ final class OrderService
                     'address' => $district === null ? null : $data['address'], 'postal_code' => $district === null ? null : $data['postal_code']],
                 'user_snapshot' => $user->only(['id', 'public_id', 'first_name', 'last_name', 'phone', 'market']), 'activity_period_id' => $period->id, 'converted_at' => $purchasedAt, 'created_at' => $purchasedAt, 'updated_at' => $purchasedAt]);
             foreach ($quote['lines'] as $line) {
-                $unitPv = $wallet === WalletType::GiftBalance ? '0.00' : $line['pv'];
-                $snapshot = [...$line['snapshot'], 'catalog_pv' => $line['pv'], 'bonus_eligible' => $wallet === WalletType::RegularBalance, 'granted_pv' => (string) BigDecimal::of($unitPv)->multipliedBy($line['quantity'])];
+                $unitPv = $earnsPv ? $line['pv'] : '0.00';
+                $snapshot = [...$line['snapshot'], 'catalog_pv' => $line['pv'], 'bonus_eligible' => $earnsPv, 'granted_pv' => (string) BigDecimal::of($unitPv)->multipliedBy($line['quantity'])];
                 $item = $order->items()->create([...collect($line)->only(['type', 'product_id', 'package_variant_id', 'name', 'sku', 'image', 'quantity', 'original_price', 'converted_price', 'line_total', 'contents'])->all(),
                     'pv' => $unitPv, 'snapshot' => $snapshot]);
                 if ($wallet === WalletType::RegularBalance && $line['type'] !== 'product_purchase') {

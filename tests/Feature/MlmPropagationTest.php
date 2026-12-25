@@ -42,8 +42,8 @@ final class MlmPropagationTest extends TestCase
         $order = Order::factory()->create(['user_id' => $user->id, 'activity_period_id' => $period->id]);
         $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount, 'type' => $upgrade ? 'package_upgrade' : 'product_purchase']);
         $event = PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'is_upgrade' => $upgrade, 'occurred_at' => now()]);
-        DB::transaction(function () use ($user, $event): void {
-            app(ProgramService::class)->activateStartProgram($user, now());
+        DB::transaction(function () use ($user, $amount, $event): void {
+            app(ProgramService::class)->activateStartProgram($user, now(), $amount);
             app(StepVolumeService::class)->credit([$event]);
         });
     }
@@ -111,7 +111,7 @@ final class MlmPropagationTest extends TestCase
         Http::assertSentCount(6);
     }
 
-    public function test_activation_reconciles_all_twenty_five_pv_once_and_upgrade_only_changes_with_upgrade_stream(): void
+    public function test_an_activating_order_is_reconciled_once_and_upgrade_only_changes_with_upgrade_stream(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-10-14', 'Asia/Tashkent'));
         $root = User::factory()->create();
@@ -124,10 +124,7 @@ final class MlmPropagationTest extends TestCase
         BinaryTreeNode::create(['user_id' => $leaf->id, 'parent_user_id' => $middle->id, 'position' => 'left']);
         DB::table('binary_tree_volumes')->insert(['user_id' => $root->id, 'left_volume_with_upgrade' => '2000', 'right_volume_with_upgrade' => '2000', 'left_volume_without_upgrade' => '1000', 'right_volume_without_upgrade' => '1000']);
         $period = app(ActivityPeriodService::class)->at();
-        $this->pv($leaf, '15');
-        app(ProjectionService::class)->reconcile($period, [$leaf->id]);
-        $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '2000']);
-        $this->pv($leaf, '10');
+        $this->pv($leaf, '25');
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
         app(ProjectionService::class)->reconcile($period, [$leaf->id]);
         $this->assertDatabaseHas('binary_tree_volumes', ['user_id' => $root->id, 'left_volume_with_upgrade' => '2025', 'left_volume_without_upgrade' => '1025']);

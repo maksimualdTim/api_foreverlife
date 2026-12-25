@@ -107,10 +107,12 @@ final class MobileApiTest extends TestCase
 
         $this->authenticateMobile($user);
         // Without an active program none of it would be paid.
-        $this->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.total', '0.00')->assertJsonPath('payouts.matchedPv', '15.50');
+        $this->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.total', '0.00')->assertJsonPath('payouts.matchedPv', '15.50')
+            // The Start program needs all 25 PV in one order whatever was bought before.
+            ->assertJsonPath('payouts.remainingPv', '25.00');
         UserProgram::factory()->create(['user_id' => $user->id]);
         $this->getJson('/api/v1/dashboard')->assertOk()->assertJsonPath('payouts.total', '35.35')->assertJsonPath('payouts.bonuses.cashback', '0.10')
-            ->assertJsonPath('payouts.matchedPv', '15.50')->assertJsonPath('payouts.remainingPv', '12.66')
+            ->assertJsonPath('payouts.matchedPv', '15.50')->assertJsonPath('payouts.remainingPv', '0.00')
             ->assertJsonPath('payouts.wallets.gift_balance', '18.90')->assertJsonPath('payouts.period.id', $period->id)
             ->assertJsonMissingPath('payouts.activity.user_id')->assertJsonMissingPath('component')->assertJsonMissingPath('props');
     }

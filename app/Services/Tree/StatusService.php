@@ -9,7 +9,9 @@ use App\Models\User;
 use App\Models\UserRankHistory;
 use App\Repositories\TreeRepository;
 use App\Services\OutboxService;
+use App\Services\ProgramService;
 use Brick\Math\BigDecimal;
+use DateTimeInterface;
 use Illuminate\Support\Facades\DB;
 
 class StatusService
@@ -207,8 +209,9 @@ class StatusService
 
     /** @param array<int> $affectedIds
      * @param  array<int>  $qualifiedPurchasers
+     * @param  ?DateTimeInterface  $awardedAt  when the new ranks were reached, now by default
      */
-    public function recalculate(array $affectedIds, array $qualifiedPurchasers = []): void
+    public function recalculate(array $affectedIds, array $qualifiedPurchasers = [], ?DateTimeInterface $awardedAt = null): void
     {
         DB::select("SELECT pg_advisory_xact_lock(hashtextextended('mlm:ranks', 0))");
         $queue = array_values(array_unique($affectedIds));
@@ -237,7 +240,7 @@ class StatusService
             $previousRank = (int) ($user->current_rank ?? -1);
             if ($rank > $previousRank) {
                 $user->forceFill(['current_rank' => $rank])->save();
-                UserRankHistory::create(['user_id' => $id, 'rank' => $rank, 'awarded_at' => now()]);
+                UserRankHistory::create(['user_id' => $id, 'rank' => $rank, 'awarded_at' => ProgramService::utc($awardedAt ?? now())]);
                 if ($rank >= 2) {
                     // Travel and car bonuses are granted in the background, in this transaction's outbox.
                     app(OutboxService::class)->record('rank-rewards:'.$id.':'.$rank, 'rank_rewards', ['user_id' => $id, 'from' => $previousRank, 'to' => $rank]);

@@ -34,23 +34,23 @@ trait CommerceFixtures
     }
 
     /** @param 'B'|'C'|null $package Records the PV as a Pro (B) or Elite (C) package purchase instead of a product purchase. */
-    private function pv(User $user, string $amount, bool $upgrade = false, ?string $package = null): PvEvent
+    private function pv(User $user, string $amount, bool $upgrade = false, ?string $package = null): void
     {
         $period = app(ActivityPeriodService::class)->at();
         $order = Order::factory()->create(['user_id' => $user->id, 'activity_period_id' => $period->id, 'pv' => $amount]);
         $item = OrderItem::factory()->create(['order_id' => $order->id, 'pv' => $amount, 'type' => $upgrade ? 'package_upgrade' : ($package === null ? 'product_purchase' : 'package_purchase'),
             ...($package === null ? [] : ['snapshot' => ['program' => $package, 'expires_at' => now()->addYear()->toIso8601String()]])]);
-
+        // Mirror checkout: a small order of an inactive partner gives no PV; otherwise activate the purchased program (or the Start program) and credit upline step volume.
+        if (! app(ProgramService::class)->earnsPv($user->id, [['type' => $item->type, 'line_pv' => $amount]], now())) {
+            return;
+        }
         $event = PvEvent::factory()->create(['user_id' => $user->id, 'order_item_id' => $item->id, 'activity_period_id' => $period->id, 'amount' => $amount, 'is_upgrade' => $upgrade, 'occurred_at' => now()]);
-        // Mirror checkout: activate the purchased program (or the Start program at 25 PV) and credit upline step volume.
-        DB::transaction(function () use ($user, $item, $package, $event): void {
+        DB::transaction(function () use ($user, $amount, $item, $package, $event): void {
             if ($package !== null) {
                 UserProgram::create(['user_id' => $user->id, 'program' => $package, 'activated_at' => now(), 'expires_at' => now()->addYear(), 'order_item_id' => $item->id]);
             }
-            app(ProgramService::class)->activateStartProgram($user, now());
+            app(ProgramService::class)->activateStartProgram($user, now(), $amount);
             app(StepVolumeService::class)->credit([$event]);
         });
-
-        return $event;
     }
 }

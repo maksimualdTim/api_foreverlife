@@ -44,7 +44,7 @@ final class PoolBonusReport
         }
     }
 
-    /** @return Collection<int, PoolBonusFund> Uzbekistan first, then Kazakhstan */
+    /** @return Collection<int, PoolBonusFund> */
     public function funds(BonusSettlement $run): Collection
     {
         return PoolBonusFund::where('bonus_settlement_id', $run->id)->orderByDesc('market')->orderBy('rank')->get();
@@ -73,7 +73,7 @@ final class PoolBonusReport
     {
         $lines = ['🏆 Pool-бонус за '.$this->periodLabel($run)];
         foreach ($funds->groupBy(fn (PoolBonusFund $fund): string => (string) $fund->market) as $market => $marketFunds) {
-            array_push($lines, '', trim($this->marketName((string) $market).' — товарооборот: '.$this->money($marketFunds->first()->company_pv).' PV', ' —'));
+            array_push($lines, '', $this->marketName((string) $market).' — товарооборот: '.$this->money($marketFunds->first()->company_pv).' PV');
             foreach ($marketFunds as $fund) {
                 $lines[] = sprintf('%s (3 ветки от %s PV, %s%%): фонд %s у.е., участников %d, по %s у.е.', PartnerRank::from($fund->rank)->name(),
                     $this->money($fund->minimum_branch_pv), rtrim(rtrim((string) $fund->rate, '0'), '.'), $this->money($fund->fund), $fund->participants, $this->money($fund->share));
@@ -121,7 +121,7 @@ final class PoolBonusReport
         }
         $summary = $book->createSheet();
         $summary->setTitle('Фонды');
-        $summary->fromArray(['Статус', 'Мин. PV каждой из 3 веток', 'Процент', 'Товарооборот страны (PV)', 'Фонд (у.е.)', 'Участников', 'Доля (у.е.)', 'Страна'], null, 'A1');
+        $summary->fromArray(['Статус', 'Мин. PV каждой из 3 веток', 'Процент', 'Товарооборот (PV)', 'Фонд (у.е.)', 'Участников', 'Доля (у.е.)', 'Страна'], null, 'A1');
         $row = 2;
         foreach ($funds as $fund) {
             $summary->setCellValueExplicit('A'.$row, PartnerRank::from($fund->rank)->name(), DataType::TYPE_STRING);
@@ -147,9 +147,10 @@ final class PoolBonusReport
         return $period->starts_at->setTimezone(ActivityPeriodService::TIMEZONE)->format('d.m.Y').' – '.$period->ends_at->setTimezone(ActivityPeriodService::TIMEZONE)->subSecond()->format('d.m.Y');
     }
 
+    /** Funds of both networks have an empty market. */
     private function marketName(string $market): string
     {
-        return ['UZ' => 'Узбекистан', 'KZ' => 'Казахстан'][$market] ?? '';
+        return ['UZ' => 'Узбекистан', 'KZ' => 'Казахстан'][$market] ?? 'Узбекистан и Казахстан';
     }
 
     private function money(BigDecimal|string $amount): string

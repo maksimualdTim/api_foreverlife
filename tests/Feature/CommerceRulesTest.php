@@ -11,6 +11,7 @@ use App\Models\Package;
 use App\Models\PackageEntitlement;
 use App\Models\PackageUpgradeRule;
 use App\Models\PackageVariant;
+use App\Models\Product;
 use App\Models\Region;
 use App\Models\User;
 use App\Models\UserProgram;
@@ -71,16 +72,36 @@ final class CommerceRulesTest extends TestCase
         $this->assertDatabaseHas('user_period_activities', ['user_id' => $user->id, 'activity_period_id' => $next->id, 'is_active' => false, 'program' => 'A']);
     }
 
-    public function test_a_program_activates_on_the_purchase_reaching_twenty_five_pv_and_runs_one_month(): void
+    public function test_the_start_program_needs_twenty_five_pv_of_products_in_one_order_and_runs_one_month(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-17 14:30', 'Asia/Tashkent'));
         $user = User::factory()->create(['balance' => '1000']);
-        app(CartService::class)->add($user, ['type' => 'product_purchase', 'product_id' => $this->product(pv: 10)->id]);
-        app(OrderService::class)->checkout($user, $this->checkoutData());
-        $this->assertDatabaseCount('user_programs', 0);
+        [$ten, $fifteen] = [$this->product(pv: 10), $this->product(pv: 15)];
+        $buy = function (Product ...$products) use ($user): Order {
+            foreach ($products as $product) {
+                app(CartService::class)->add($user, ['type' => 'product_purchase', 'product_id' => $product->id]);
+            }
 
-        app(CartService::class)->add($user, ['type' => 'product_purchase', 'product_id' => $this->product(pv: 15)->id]);
-        app(OrderService::class)->checkout($user, $this->checkoutData());
+            return app(OrderService::class)->checkout($user, $this->checkoutData());
+        };
+        // Two orders of 10 and 15 PV give nothing: no program, no PV, no partner rank.
+        foreach ([$buy($ten), $buy($fifteen)] as $order) {
+            $this->assertSame('0.00', $order->fresh()->pv);
+            $this->assertSame(['0.00', false], [$order->items->sole()->snapshot['granted_pv'], $order->items->sole()->snapshot['bonus_eligible']]);
+        }
+        app(ProjectionService::class)->reconcile(app(ActivityPeriodService::class)->at(), [$user->id]);
+        $this->assertDatabaseCount('user_programs', 0);
+        $this->assertDatabaseCount('pv_events', 0);
+        $this->assertSame([-1, null], [$user->fresh()->current_rank, $user->fresh()->first_qualifying_period_id]);
+
+        $this->assertSame('25.00', $buy($ten, $fifteen)->fresh()->pv);
+        app(ProjectionService::class)->reconcile(app(ActivityPeriodService::class)->at(), [$user->id]);
+        $this->assertDatabaseHas('user_period_activities', ['user_id' => $user->id, 'is_active' => true, 'personal_pv' => '25', 'cashback' => '7.50']);
+        $this->assertSame(0, $user->fresh()->current_rank);
+        // Once active, an order of any size counts, and it does not extend the program.
+        $this->travel(1)->hours();
+        $this->assertSame('10.00', $buy($ten)->fresh()->pv);
+        $this->travel(-1)->hours();
 
         $program = UserProgram::where('user_id', $user->id)->sole();
         $this->assertSame(['A', '2026-11-17 14:30', '2026-12-17 14:30'], [$program->program,

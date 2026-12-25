@@ -221,14 +221,14 @@ final class CommerceSettlementTest extends TestCase
     {
         $this->travelTo(CarbonImmutable::parse('2026-09-10', 'Asia/Tashkent'));
         $user = User::factory()->create();
-        // 20 PV alone does not activate the Start program; reaching 25 PV does, and from then on PV counts.
+        // An order of 20 PV does not activate the Start program and is never counted; an order of 25 PV does, and from then on PV counts.
         $this->pv($user, '20');
         $this->travel(1)->day();
-        $this->pv($user, '5');
+        $this->pv($user, '25');
         $this->travel(1)->day();
         $this->pv($user, '150');
         $this->assertDatabaseHas('user_programs', ['user_id' => $user->id, 'program' => 'A']);
-        // After the Start program ends (one month later) new PV counts only once the threshold is reached again.
+        // After the Start program ends (one month later) small orders do not count again.
         $this->travelTo(CarbonImmutable::parse('2026-10-12', 'Asia/Tashkent'));
         $this->pv($user, '10');
         config(['services.telegram.bot_token' => 'test', 'services.telegram.transfers_chat_id' => '-123']);
@@ -240,12 +240,12 @@ final class CommerceSettlementTest extends TestCase
 
         $this->travelTo(CarbonImmutable::parse('2026-10-08', 'Asia/Tashkent'));
         app(BonusSettlementService::class)->settle(now());
-        // 5 + 150 PV at the 40% tier; the 20 PV bought before activation is excluded.
-        $this->assertSame('62.00', $user->fresh()->gift_balance);
+        // 25 + 150 PV at the 40% tier; the 20 PV bought before activation is excluded.
+        $this->assertSame('70.00', $user->fresh()->gift_balance);
 
         $this->travelTo(CarbonImmutable::parse('2026-11-08', 'Asia/Tashkent'));
         app(BonusSettlementService::class)->settle(now());
-        $this->assertSame('62.00', $user->fresh()->gift_balance);
+        $this->assertSame('70.00', $user->fresh()->gift_balance);
     }
 
     public function test_maintenance_failure_prevents_projection_payouts_and_telegram_messages(): void

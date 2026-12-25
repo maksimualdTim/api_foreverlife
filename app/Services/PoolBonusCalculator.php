@@ -15,14 +15,11 @@ use Illuminate\Support\Facades\DB;
  * Pool bonus over the linear (sponsorship) tree. A branch is one personal partner with their whole team; its PV is the
  * period PV of every active member, so an inactive partner's active team still counts for the branch. A partner of a
  * tier's status or higher joins that tier's pool when their three largest branches each reach the tier's volume, their
- * program is active at the accrual and they are not banned. The Uzbekistan and Kazakhstan networks have separate pools:
- * each is the tier rate of its network's active partners' PV for the 8th-to-7th period, split equally among its participants.
+ * program is active at the accrual and they are not banned. The Uzbekistan and Kazakhstan networks share the pools: each is
+ * the tier rate of both networks' PV for the 8th-to-7th period, split equally among its participants.
  */
 final class PoolBonusCalculator
 {
-    /** Networks with their own pools. */
-    public const MARKETS = ['UZ', 'KZ'];
-
     /** Branches that must reach the tier volume. */
     public const BRANCHES = 3;
 
@@ -116,37 +113,34 @@ final class PoolBonusCalculator
     /**
      * Sponsorship rows of the whole network with the period PV of active users.
      *
-     * @return list<object{user_id: int, sponsor_id: int|null, market: string, pv: string|null}>
+     * @return list<object{user_id: int, sponsor_id: int|null, pv: string|null}>
      */
     public function networkRows(ActivityPeriod $period): array
     {
         return DB::table('users as u')
             ->leftJoin('user_period_activities as a', fn ($join) => $join->on('a.user_id', '=', 'u.id')->where('a.activity_period_id', $period->id)->where('a.is_active', true))
-            ->orderBy('u.id')->get(['u.id as user_id', 'u.sponsor_id', 'u.market', 'a.personal_pv as pv'])->all();
+            ->orderBy('u.id')->get(['u.id as user_id', 'u.sponsor_id', 'a.personal_pv as pv'])->all();
     }
 
     /**
-     * The base of each network's pools: the period PV of its active partners.
+     * The base of the pools: the period PV of the active partners of both networks.
      *
-     * @param  iterable<object{market: string, pv: string|null}>  $rows
-     * @return array<string, string>
+     * @param  iterable<object{pv: string|null}>  $rows
      */
-    public function companyPv(iterable $rows): array
+    public function companyPv(iterable $rows): string
     {
-        $totals = array_fill_keys(self::MARKETS, BigDecimal::zero());
+        $total = BigDecimal::zero();
         foreach ($rows as $row) {
-            if ($row->pv !== null && isset($totals[$row->market])) {
-                $totals[$row->market] = $totals[$row->market]->plus($row->pv);
-            }
+            $total = $total->plus($row->pv ?? '0');
         }
 
-        return array_map(fn (BigDecimal $total): string => (string) $total->toScale(2), $totals);
+        return (string) $total->toScale(2);
     }
 
     /**
-     * Pools of the period and their participants, by network.
+     * Pools of the period and their participants.
      *
-     * @return array{markets: array<string, array{company_pv: string, tiers: list<array{rank: int, minimum: string, rate: string, fund: string, share: string, participants: list<int>}>}>,
+     * @return array{company_pv: string, tiers: list<array{rank: int, minimum: string, rate: string, fund: string, share: string, participants: list<int>}>,
      *     partners: array<int, array{rank: int, branches: list<array{public_id: string|null, user_id: int, pv: string}>, tiers: list<int>}>}
      */
     public function calculate(ActivityPeriod $period): array
@@ -159,12 +153,11 @@ final class PoolBonusCalculator
             ->whereExists(fn (Builder $query) => $query->selectRaw('1')->from('user_programs as p')->whereColumn('p.user_id', 'u.id')
                 ->where('p.activated_at', '<=', $accruedAt)->where('p.expires_at', '>', $accruedAt))
             ->where('u.role', 'partner')->whereNull('u.deleted_at')->whereNull('u.banned_at')->where('u.current_rank', '>=', $minimum)
-            ->orderBy('u.id')->get(['u.id', 'u.current_rank', 'u.market']);
+            ->orderBy('u.id')->pluck('u.current_rank', 'u.id');
+        $ranks = $this->ranksAtTheEndOf($period, $candidates->all());
         $partners = [];
-        $participants = array_fill_keys(self::MARKETS, array_fill_keys(array_keys(self::TIERS), []));
-        foreach ($candidates as $candidate) {
-            $userId = (int) $candidate->id;
-            $rank = PartnerRank::tryFrom((int) $candidate->current_rank) ?? PartnerRank::None;
+        $participants = array_fill_keys(array_keys(self::TIERS), []);
+        foreach ($ranks as $userId => $rank) {
             $branchIds = $children[$userId] ?? [];
             $branchVolumes = array_map(fn (int $id): string => $volumes[$id], $branchIds);
             $tiers = $this->qualifiedTiers($rank, $branchVolumes);
@@ -175,7 +168,7 @@ final class PoolBonusCalculator
             usort($branches, fn (array $left, array $right): int => BigDecimal::of($right['pv'])->compareTo($left['pv']) ?: $left['user_id'] <=> $right['user_id']);
             $partners[$userId] = ['rank' => $rank->value, 'branches' => array_slice($branches, 0, self::BRANCHES), 'tiers' => $tiers];
             foreach ($tiers as $tier) {
-                $participants[$candidate->market][$tier][] = $userId;
+                $participants[$tier][] = $userId;
             }
         }
         $publicIds = DB::table('users')->whereIn('id', array_merge([], ...array_map(fn (array $partner): array => array_column($partner['branches'], 'user_id'), array_values($partners))))->pluck('public_id', 'id');
@@ -183,28 +176,39 @@ final class PoolBonusCalculator
             $partner['branches'] = array_map(fn (array $branch): array => ['public_id' => $publicIds[$branch['user_id']] ?? null, ...$branch], $partner['branches']);
         }
         unset($partner);
-        $markets = [];
-        foreach ($this->companyPv($rows) as $market => $companyPv) {
-            $markets[$market] = ['company_pv' => $companyPv, 'tiers' => $this->funds($companyPv, $participants[$market])];
-        }
+        $companyPv = $this->companyPv($rows);
 
-        return ['markets' => $markets, 'partners' => $partners];
+        return ['company_pv' => $companyPv, 'tiers' => $this->funds($companyPv, $participants), 'partners' => $partners];
+    }
+
+    /**
+     * Ranks the partners had when the period ended: an accrual that runs late leaves out what they earned afterwards.
+     * Ranks only grow, so this is the highest rank awarded by then.
+     *
+     * @param  array<int, int>  $currentRanks
+     * @return array<int, PartnerRank>
+     */
+    private function ranksAtTheEndOf(ActivityPeriod $period, array $currentRanks): array
+    {
+        $endsAt = ProgramService::utc($period->ends_at);
+        $history = DB::table('user_rank_history')->whereIn('user_id', array_keys($currentRanks))->groupBy('user_id')->havingRaw('MAX(awarded_at) >= ?', [$endsAt])
+            ->selectRaw('user_id, MAX(rank) FILTER (WHERE awarded_at < ?) AS rank', [$endsAt])->pluck('rank', 'user_id')->all();
+
+        return array_map(fn (?int $rank): PartnerRank => PartnerRank::tryFrom($rank ?? PartnerRank::None->value) ?? PartnerRank::None, array_replace($currentRanks, $history));
     }
 
     /**
      * What every participant receives from all of their tiers together.
      *
-     * @param  array<string, array{tiers: list<array{share: string, participants: list<int>}>}>  $markets  the networks from calculate()
+     * @param  list<array{share: string, participants: list<int>}>  $tiers  the tiers from calculate()
      * @return array<int, string>
      */
-    public function shares(array $markets): array
+    public function shares(array $tiers): array
     {
         $shares = [];
-        foreach ($markets as ['tiers' => $tiers]) {
-            foreach ($tiers as $tier) {
-                foreach ($tier['participants'] as $userId) {
-                    $shares[$userId] = (string) BigDecimal::of($shares[$userId] ?? '0.00')->plus($tier['share']);
-                }
+        foreach ($tiers as $tier) {
+            foreach ($tier['participants'] as $userId) {
+                $shares[$userId] = (string) BigDecimal::of($shares[$userId] ?? '0.00')->plus($tier['share']);
             }
         }
 

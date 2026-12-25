@@ -24,12 +24,13 @@ final class BonusAccrualCalculator
     /**
      * Step (binary) bonus: rate × (min(left, right) − volume already paid), from the cumulative counters.
      *
+     * @param  bool  $accrual  an accrual run: locks the counters and leaves the volume credited since $at to the next run
      * @param  array<int>|null  $userIds
      * @return array<int, array{left: string, right: string, matched: string, paid: string, volume: string, program: string, rate: string, amount: string}>
      */
-    public function binary(?array $userIds, DateTimeInterface $at, bool $lock = false): array
+    public function binary(?array $userIds, DateTimeInterface $at, bool $accrual = false): array
     {
-        $rows = $this->unpaidStepVolumes($userIds, $lock, payableOnly: true);
+        $rows = $this->unpaidStepVolumes($userIds, $accrual ? $at : null, payableOnly: true);
         $programs = $this->programs->activeAt($rows->pluck('user_id')->map(fn ($id): int => (int) $id)->all(), $at);
         $lines = [];
         foreach ($rows as $row) {
@@ -50,13 +51,13 @@ final class BonusAccrualCalculator
 
     /**
      * Matched step volume of partners without an active program at the accrual: it is never paid. What the stronger leg
-     * has above the match stays, as it does after a payout.
+     * has above the match stays, as it does after a payout. So does the volume credited since the accrual date when it runs late.
      *
      * @return array<int, array{left: string, right: string, matched: string, paid: string, volume: string}>
      */
     public function burnedStepVolumes(DateTimeInterface $at): array
     {
-        $rows = $this->unpaidStepVolumes(null, lock: true, payableOnly: false);
+        $rows = $this->unpaidStepVolumes(null, $at, payableOnly: false);
         $programs = $this->programs->activeAt($rows->pluck('user_id')->map(fn ($id): int => (int) $id)->all(), $at);
 
         return $rows->reject(fn (object $row): bool => isset($programs[(int) $row->user_id]))
@@ -64,8 +65,8 @@ final class BonusAccrualCalculator
     }
 
     /**
-     * Hamkor bonus (stored as "invite"): once per referral, on the referral's first Pro (B) or Elite (C) package purchase, at the sponsor's rate
-     * on the package PV. Paid only when the sponsor had an active program both at the moment of that purchase and on the
+     * Hamkor bonus (stored as "invite"): once per referral, on the referral's first order with a Pro (B) or Elite (C) package, at the sponsor's rate
+     * on the package PV. Elite goes before Pro when the order has both. Paid only when the sponsor had an active program both at the moment of that purchase and on the
      * accrual date that follows it; otherwise the bonus is lost.
      *
      * @param  array<int>|null  $sponsorIds
@@ -79,9 +80,10 @@ final class BonusAccrualCalculator
             ->where('item.type', 'package_purchase')->whereRaw("item.snapshot->>'program' IN ('B', 'C')")
             ->where('o.wallet', 'regular_balance')->whereNull('o.legacy_id')->where('o.created_at', '<=', $until)
             ->whereRaw(<<<'SQL'
-                item.id = (SELECT MIN(first_item.id) FROM order_items AS first_item JOIN orders AS first_order ON first_order.id = first_item.order_id
+                item.id = (SELECT first_item.id FROM order_items AS first_item JOIN orders AS first_order ON first_order.id = first_item.order_id
                     WHERE first_order.user_id = u.id AND first_order.wallet = 'regular_balance' AND first_order.legacy_id IS NULL
-                    AND first_item.type = 'package_purchase' AND first_item.snapshot->>'program' IN ('B', 'C'))
+                    AND first_item.type = 'package_purchase' AND first_item.snapshot->>'program' IN ('B', 'C')
+                    ORDER BY first_order.id, first_item.snapshot->>'program' DESC, first_item.id LIMIT 1)
                 SQL)
             // A partner who bought a package in the legacy system already earned their sponsor the Hamkor bonus.
             ->whereNotExists(fn ($query) => $query->selectRaw('1')->from('orders as legacy')->whereColumn('legacy.user_id', 'u.id')->whereNotNull('legacy.legacy_id'))
@@ -188,13 +190,25 @@ final class BonusAccrualCalculator
         return (string) BigDecimal::of($pv)->multipliedBy($rate)->dividedBy('100', 2, RoundingMode::HalfUp);
     }
 
-    /** @return Collection<int, object{user_id: int|string, step_left_volume: string, step_right_volume: string, step_paid_volume: string}> */
-    private function unpaidStepVolumes(?array $userIds, bool $lock, bool $payableOnly): Collection
+    /**
+     * @param  ?DateTimeInterface  $accruedAt  the date of an accrual run: the counters are locked and taken as they were at that moment
+     * @return Collection<int, object{user_id: int|string, step_left_volume: string, step_right_volume: string, step_paid_volume: string}>
+     */
+    private function unpaidStepVolumes(?array $userIds, ?DateTimeInterface $accruedAt, bool $payableOnly): Collection
     {
-        return DB::table('binary_tree_volumes')->whereRaw('LEAST(step_left_volume, step_right_volume) > step_paid_volume')
-            ->when($userIds !== null, fn ($query) => $query->whereIn('user_id', $userIds))
-            ->when($payableOnly, fn ($query) => $query->whereExists(fn (Builder $query) => $this->payable($query, 'binary_tree_volumes.user_id')))->orderBy('user_id')
-            ->when($lock, fn ($query) => $query->lockForUpdate())->get(['user_id', 'step_left_volume', 'step_right_volume', 'step_paid_volume']);
+        [$left, $right] = ['volume.step_left_volume', 'volume.step_right_volume'];
+        $query = DB::table('binary_tree_volumes as volume');
+        if ($accruedAt !== null) {
+            $query->leftJoinSub(DB::table('step_volume_credits')->where('created_at', '>=', ProgramService::utc($accruedAt))->groupBy('user_id')
+                ->selectRaw("user_id, SUM(amount) FILTER (WHERE side = 'left') AS left_volume, SUM(amount) FILTER (WHERE side = 'right') AS right_volume"), 'later', 'later.user_id', '=', 'volume.user_id')
+                ->lock('for update of volume');
+            [$left, $right] = ["{$left} - COALESCE(later.left_volume, 0)", "{$right} - COALESCE(later.right_volume, 0)"];
+        }
+
+        return $query->whereRaw("LEAST({$left}, {$right}) > volume.step_paid_volume")
+            ->when($userIds !== null, fn ($query) => $query->whereIn('volume.user_id', $userIds))
+            ->when($payableOnly, fn ($query) => $query->whereExists(fn (Builder $query) => $this->payable($query, 'volume.user_id')))->orderBy('volume.user_id')
+            ->selectRaw("volume.user_id, {$left} AS step_left_volume, {$right} AS step_right_volume, volume.step_paid_volume")->get();
     }
 
     /** @return array{left: string, right: string, matched: string, paid: string, volume: string} */

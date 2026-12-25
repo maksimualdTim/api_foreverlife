@@ -87,16 +87,16 @@ final class AdminDashboardTest extends TestCase
         $this->assertSame('943.00', $turnover);
     }
 
-    public function test_start_counts_the_products_that_activated_it(): void
+    public function test_start_counts_the_products_of_the_order_that_activated_it(): void
     {
         $partner = User::factory()->create(['market' => 'KZ']);
         $program = fn (string $letter, string $from, string $to) => UserProgram::factory()->create(['user_id' => $partner->id, 'program' => $letter,
             'activated_at' => $this->tashkent($from), 'expires_at' => $this->tashkent($to), 'order_item_id' => null]);
-        // Bought while the previous Start was running: does not count towards the next one.
         $program('A', '2026-10-01 10:00', '2026-11-01 10:00');
         $this->sale($partner, 'product_purchase', '99.00', '2026-10-20 10:00');
-        $this->sale($partner, 'product_purchase', '12.00', '2026-11-20 10:00', pv: '10');
-        $this->sale($partner, 'product_purchase', '18.00', '2026-12-05 10:00', pv: '15');
+        // Too small to activate Start: no part of the next activation.
+        $this->sale($partner, 'product_purchase', '12.00', '2026-11-20 10:00', pv: '0');
+        $this->sale($partner, 'product_purchase', '30.00', '2026-12-05 10:00', pv: '25');
         $program('A', '2026-12-05 10:00', '2027-01-05 10:00');
         $this->sale($partner, 'product_purchase', '70.00', '2026-12-06 10:00');
 

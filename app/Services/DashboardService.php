@@ -40,7 +40,6 @@ final class DashboardService
         $bonuses = $this->bonuses($user, $period, $activity, $isCurrent);
         $total = BigDecimal::of($bonuses['cashback'])->plus($bonuses['invite'])->plus($bonuses['binary'])->plus($bonuses['pool']);
         $region = $this->regions->present($request);
-        $personalPv = BigDecimal::of($activity?->personal_pv ?? '0');
         $leftPv = BigDecimal::of($activity?->left_pv ?? '0');
         $rightPv = BigDecimal::of($activity?->right_pv ?? '0');
 
@@ -52,7 +51,8 @@ final class DashboardService
             'bonuses' => $bonuses,
             'total' => (string) $total->toScale(2),
             'localTotal' => (string) $total->multipliedBy($region['rate'])->toScale(0, RoundingMode::HalfUp),
-            'remainingPv' => (string) ($personalPv->isLessThan(25) ? BigDecimal::of(25)->minus($personalPv) : BigDecimal::of(0))->toScale(2),
+            // The Start program needs all of its PV in one order, so earlier purchases do not lower it.
+            'remainingPv' => (string) BigDecimal::of($this->programs->activeProgram($user->id, now()) === null ? ProgramService::START_PROGRAM_PV : '0')->toScale(2),
             'matchedPv' => (string) ($leftPv->isLessThan($rightPv) ? $leftPv : $rightPv)->toScale(2),
             'rankVolumes' => DB::table('binary_tree_volumes')->where('user_id', $user->id)->first(),
             'wallets' => ['regular_balance' => $user->balance, 'gift_balance' => $user->gift_balance],

@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace App\Services;
 
 use App\Models\Order;
-use App\Models\PvEvent;
+use App\Models\OrderItem;
 use App\Models\User;
 use App\Models\UserProgram;
 use Brick\Math\BigDecimal;
@@ -13,11 +13,12 @@ use Carbon\CarbonImmutable;
 use DateTimeInterface;
 
 /**
- * Programs run from their own activation date: the Start program (stored as A) for one month once the user has bought enough products,
+ * Programs run from their own activation date: the Start program (stored as A) for one month from a single order with enough products,
  * Pro (B) and Elite (C) for the package's number of months from the package purchase.
  */
 final class ProgramService
 {
+    /** The least PV of separate products in one order that activates the Start program. */
     public const START_PROGRAM_PV = '25';
 
     /*
@@ -108,8 +109,22 @@ final class ProgramService
     }
 
     /**
+     * Whether a regular-balance order gives its PV: the partner is active or the order itself activates a program. Smaller
+     * orders of an inactive partner count for nothing, not even after the partner becomes active.
+     *
+     * @param  list<array{type: string, line_pv: string}>  $lines  the lines of the cart quote
+     */
+    public function earnsPv(int $userId, array $lines, DateTimeInterface $at): bool
+    {
+        $products = array_filter($lines, fn (array $line): bool => $line['type'] === 'product_purchase');
+        $productPv = array_reduce($products, fn (BigDecimal $sum, array $line): BigDecimal => $sum->plus($line['line_pv']), BigDecimal::zero());
+
+        return count($products) < count($lines) || $productPv->isGreaterThanOrEqualTo(self::START_PROGRAM_PV) || $this->activeProgram($userId, $at) !== null;
+    }
+
+    /**
      * Records the programs a regular-balance order activates. Pro bought on a running Elite replaces it. Must run inside
-     * the checkout transaction, after the order's items and PV events were written.
+     * the checkout transaction, after the order's items were written.
      */
     public function activateForOrder(User $user, Order $order): void
     {
@@ -127,21 +142,18 @@ final class ProgramService
         if ($activated !== [] && ! in_array('C', $activated, true)) {
             UserProgram::where('user_id', $user->id)->where('program', 'C')->where('expires_at', '>', $at)->update(['expires_at' => $at]);
         }
-        $this->activateStartProgram($user, $at);
+        $productPv = $order->items->where('type', 'product_purchase')
+            ->reduce(fn (BigDecimal $sum, OrderItem $item): BigDecimal => $sum->plus(BigDecimal::of($item->pv)->multipliedBy($item->quantity)), BigDecimal::zero());
+        $this->activateStartProgram($user, $at, (string) $productPv);
     }
 
     /**
-     * Activates the Start program once the PV bought since the user's last program ended reaches the threshold.
+     * Activates the Start program of an inactive user when the separate products of one order reach the threshold. Orders are never added up.
      */
-    public function activateStartProgram(User $user, DateTimeInterface $at): ?UserProgram
+    public function activateStartProgram(User $user, DateTimeInterface $at, string $orderPv): ?UserProgram
     {
         $at = self::utc($at);
-        if ($this->activeProgram($user->id, $at) !== null) {
-            return null;
-        }
-        $since = UserProgram::where('user_id', $user->id)->where('expires_at', '<=', $at)->max('expires_at');
-        $pv = (string) (PvEvent::where('user_id', $user->id)->where('occurred_at', '<=', $at)->when($since !== null, fn ($query) => $query->where('occurred_at', '>=', $since))->sum('amount') ?? '0');
-        if (BigDecimal::of($pv)->isLessThan(self::START_PROGRAM_PV)) {
+        if (BigDecimal::of($orderPv)->isLessThan(self::START_PROGRAM_PV) || $this->activeProgram($user->id, $at) !== null) {
             return null;
         }
 

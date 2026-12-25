@@ -9,8 +9,12 @@ use App\Models\BinaryTreeNode;
 use App\Models\BonusAccrual;
 use App\Models\BonusPayout;
 use App\Models\BonusSettlement;
+use App\Models\Order;
+use App\Models\OrderItem;
+use App\Models\PvEvent;
 use App\Models\User;
 use App\Models\UserProgram;
+use App\Models\UserRankHistory;
 use App\Models\VolumeContribution;
 use App\Services\ActivityPeriodService;
 use App\Services\BonusSettlementService;
@@ -44,9 +48,10 @@ final class BonusEligibilityTest extends TestCase
         return CarbonImmutable::parse($time, 'Asia/Tashkent');
     }
 
-    private function settle(string $date): BonusSettlement
+    /** @param ?string $startedAt when the accrual really runs, if it is late */
+    private function settle(string $date, ?string $startedAt = null): BonusSettlement
     {
-        $this->travelTo($this->tashkent($date));
+        $this->travelTo($this->tashkent($startedAt ?? $date));
 
         return app(BonusSettlementService::class)->settle($this->tashkent($date));
     }
@@ -133,30 +138,79 @@ final class BonusEligibilityTest extends TestCase
         $this->assertDatabaseCount('step_volume_burns', 0);
     }
 
-    public function test_purchases_of_an_inactive_partner_give_step_volume_only_once_they_become_active(): void
+    public function test_a_small_order_of_an_inactive_partner_gives_no_volume_even_after_they_become_active(): void
     {
         [$root] = $this->tree();
         $this->activate($root, 'B', '2027-10-14');
         $buyer = User::factory()->create();
         BinaryTreeNode::create(['user_id' => $buyer->id, 'parent_user_id' => User::where('id', '>', $root->id)->orderBy('id')->value('id'), 'position' => 'left']);
 
-        $this->pv($buyer, '20');
+        // Orders are not added up.
+        $this->pv($buyer, '12.50');
+        $this->travel(1)->days();
+        $this->pv($buyer, '12.50');
+        $this->assertDatabaseMissing('user_programs', ['user_id' => $buyer->id]);
         $this->assertDatabaseCount('step_volume_credits', 0);
 
-        $this->travel(1)->days();
-        $this->pv($buyer, '5');
+        $this->travel(1)->hours();
+        $this->pv($buyer, '25');
         $this->stepVolumes($root, '25', '0', '0');
+        // Orders of an active partner count at any size.
         $this->travel(1)->hours();
         $this->pv($buyer, '10');
         $this->stepVolumes($root, '35', '0', '0');
 
-        // The program has expired: purchases wait again and are not mixed up with the earlier ones.
         $this->travelTo($this->tashkent('2026-11-20 12:00'));
         $this->pv($buyer, '24');
         $this->stepVolumes($root, '35', '0', '0');
         $this->travel(1)->days();
         $this->pv($buyer, '250', package: 'B');
-        $this->stepVolumes($root, '309', '0', '0');
+        $this->stepVolumes($root, '285', '0', '0');
+    }
+
+    public function test_an_accrual_that_runs_late_leaves_the_volume_credited_after_its_date_to_the_next_one(): void
+    {
+        [$root, $left, $right] = $this->tree();
+        $this->travelTo($this->tashkent('2026-10-20 12:00'));
+        // Inactive on the 16th, so an accrual of that date must not burn what came after the activation.
+        $this->activate($root, 'B', '2027-10-14');
+        $this->travel(1)->hours();
+        $this->pv($left, '1000');
+        $this->pv($right, '1000');
+
+        $this->settle('2026-10-16', '2026-10-21 10:00');
+
+        $this->assertDatabaseCount('step_volume_burns', 0);
+        $this->assertSame('0.00', $root->fresh()->balance);
+        $this->stepVolumes($root, '1000', '1000', '0');
+
+        $this->pv($left, '500');
+        $this->settle('2026-10-24', '2026-10-25 10:00');
+        $this->assertSame('120.00', $root->fresh()->balance);
+        $this->travelTo($this->tashkent('2026-10-25 11:00'));
+        $this->pv($right, '300');
+        $this->settle('2026-11-01');
+        $this->assertSame('156.00', $root->fresh()->balance);
+        $this->stepVolumes($root, '1500', '1300', '1300');
+    }
+
+    public function test_an_accrual_that_runs_late_burns_only_the_volume_a_partner_had_on_its_date(): void
+    {
+        [$root, $left, $right] = $this->tree();
+        $this->activate($root, 'B', '2026-10-15');
+        $this->pv($left, '100');
+        $this->pv($right, '150');
+        $this->travelTo($this->tashkent('2026-10-18 12:00'));
+        $this->activate($root, 'B', '2027-10-14');
+        $this->pv($left, '200');
+        $this->pv($right, '200');
+
+        $run = $this->settle('2026-10-16', '2026-10-19 10:00');
+
+        $this->assertDatabaseHas('step_volume_burns', ['bonus_settlement_id' => $run->id, 'user_id' => $root->id, 'left_volume' => '100', 'right_volume' => '150', 'burned_volume' => '100']);
+        $this->stepVolumes($root, '300', '350', '100');
+        $this->settle('2026-10-24');
+        $this->assertSame('24.00', $root->fresh()->balance);
     }
 
     public function test_recalculation_takes_back_volume_given_to_a_partner_who_was_inactive(): void
@@ -190,8 +244,32 @@ final class BonusEligibilityTest extends TestCase
         $this->assertDatabaseCount('step_volume_credits', 0);
 
         $this->travel(1)->hours();
-        $this->pv($partner, '5');
+        $this->pv($partner, '25');
         $this->stepVolumes($sponsor, '25', '0', '0');
+    }
+
+    /** @param list<'B'|'C'> $packages in the order they are put into the cart */
+    #[TestWith([['B', 'C']], 'Pro first')]
+    #[TestWith([['C', 'B']], 'Elite first')]
+    public function test_the_hamkor_bonus_is_paid_for_elite_when_the_first_order_has_both_packages(array $packages): void
+    {
+        $sponsor = User::factory()->create();
+        $this->activate($sponsor, 'B', '2027-10-14');
+        $referral = User::factory()->create(['sponsor_id' => $sponsor->id]);
+        $order = Order::factory()->create(['user_id' => $referral->id]);
+        foreach ($packages as $package) {
+            $item = OrderItem::factory()->create(['order_id' => $order->id, 'type' => 'package_purchase', 'snapshot' => ['program' => $package]]);
+            PvEvent::factory()->create(['user_id' => $referral->id, 'order_item_id' => $item->id, 'activity_period_id' => app(ActivityPeriodService::class)->at()->id,
+                'amount' => $package === 'C' ? '500' : '250', 'occurred_at' => now()]);
+        }
+        $this->travel(1)->hours();
+        // Elite of a later order is not the first purchase.
+        $this->pv($referral, '1000', package: 'C');
+
+        $this->settle('2026-10-16');
+        $this->settle('2026-10-24');
+
+        $this->assertSame('50.00', $sponsor->fresh()->balance);
     }
 
     public function test_a_banned_partner_receives_nothing_and_the_step_and_hamkor_bonuses_wait_for_the_unban(): void
@@ -443,30 +521,80 @@ final class BonusEligibilityTest extends TestCase
         $this->assertSame('37.50', $renewed->fresh()->gift_balance);
     }
 
-    public function test_each_country_has_its_own_pool_and_only_partners_active_on_the_eighth_join_it(): void
+    /** A Silver partner with three branches of the given PV. */
+    private function poolLeader(string $market, string $branchPv, string $expiresAt = '2027-10-14', PartnerRank $rank = PartnerRank::Silver): User
     {
-        $leader = function (string $market, string $branchPv, string $expiresAt = '2027-10-14'): User {
-            $leader = User::factory()->create(['market' => $market, 'current_rank' => PartnerRank::Silver->value]);
-            $this->activate($leader, 'B', $expiresAt);
-            foreach (range(1, 3) as $branch) {
-                $this->pv(User::factory()->create(['market' => $market, 'sponsor_id' => $leader->id]), $branchPv);
-            }
+        $leader = User::factory()->create(['market' => $market, 'current_rank' => $rank->value]);
+        $this->activate($leader, 'B', $expiresAt);
+        foreach (range(1, 3) as $branch) {
+            $this->pv(User::factory()->create(['market' => $market, 'sponsor_id' => $leader->id]), $branchPv);
+        }
 
-            return $leader;
-        };
-        $uz = $leader('UZ', '1000');
-        $kz = $leader('KZ', '700');
-        $expired = $leader('UZ', '1000', '2026-11-07');
-        $banned = $leader('KZ', '800');
+        return $leader;
+    }
+
+    public function test_both_countries_share_one_pool_and_only_partners_active_on_the_eighth_join_it(): void
+    {
+        $uz = $this->poolLeader('UZ', '1000');
+        $kz = $this->poolLeader('KZ', '700');
+        $expired = $this->poolLeader('UZ', '1000', '2026-11-07');
+        $banned = $this->poolLeader('KZ', '800');
         $banned->forceFill(['banned_at' => now()])->save();
-        // Not enough to become active: the purchase is not part of any fund.
+        // Purchases of inactive partners are not part of the fund, even when their program ended within the period.
         $this->pv(User::factory()->create(['market' => 'UZ']), '24');
+        $lapsed = User::factory()->create(['market' => 'UZ']);
+        $this->activate($lapsed, 'A', '2026-11-01');
+        $this->travelTo($this->tashkent('2026-11-05'));
+        $this->pv($lapsed, '24');
 
         $run = $this->settle('2026-11-08');
 
-        $this->assertDatabaseHas('pool_bonus_funds', ['bonus_settlement_id' => $run->id, 'market' => 'UZ', 'rank' => 3, 'company_pv' => '6000.00', 'fund' => '120.00', 'participants' => 1, 'share' => '120.00']);
-        $this->assertDatabaseHas('pool_bonus_funds', ['bonus_settlement_id' => $run->id, 'market' => 'KZ', 'rank' => 3, 'company_pv' => '4500.00', 'fund' => '90.00', 'participants' => 1, 'share' => '90.00']);
-        $this->assertSame(['120.00', '90.00', '0.00', '0.00'], [$uz->fresh()->balance, $kz->fresh()->balance, $expired->fresh()->balance, $banned->fresh()->balance]);
+        $this->assertDatabaseCount('pool_bonus_funds', 6);
+        $this->assertDatabaseHas('pool_bonus_funds', ['bonus_settlement_id' => $run->id, 'market' => null, 'rank' => 3, 'company_pv' => '10500.00', 'fund' => '210.00', 'participants' => 2, 'share' => '105.00']);
+        $this->assertSame(['105.00', '105.00', '0.00', '0.00'], [$uz->fresh()->balance, $kz->fresh()->balance, $expired->fresh()->balance, $banned->fresh()->balance]);
         $this->assertSame('210.00', $run->totals['pool']);
+    }
+
+    public function test_a_pool_that_runs_late_takes_the_rank_partners_had_when_the_period_ended(): void
+    {
+        $silver = $this->poolLeader('UZ', '1000');
+        $promoted = $this->poolLeader('UZ', '1000', rank: PartnerRank::Bronze);
+        $gold = $this->poolLeader('UZ', '1200');
+        $rank = function (User $user, PartnerRank $rank, string $at): void {
+            $user->forceFill(['current_rank' => $rank->value])->save();
+            UserRankHistory::create(['user_id' => $user->id, 'rank' => $rank->value, 'awarded_at' => $this->tashkent($at)->utc()]);
+        };
+        $rank($silver, PartnerRank::Silver, '2026-11-07 23:59:59');
+        $rank($promoted, PartnerRank::Bronze, '2026-10-15 12:00');
+        $rank($gold, PartnerRank::Silver, '2026-10-15 12:00');
+        // Ranks earned after the period take part in the next pool only.
+        $rank($promoted, PartnerRank::Silver, '2026-11-08 00:00');
+        $rank($gold, PartnerRank::Gold, '2026-11-09 12:00');
+
+        $this->settle('2026-11-08', '2026-11-10 10:00');
+
+        // 2% of 9 600 for two partners of Silver.
+        $this->assertSame(['96.00', '0.00', '96.00'], [$silver->fresh()->balance, $promoted->fresh()->balance, $gold->fresh()->balance]);
+    }
+
+    public function test_a_rank_reached_by_a_purchase_of_the_period_counts_though_it_is_recalculated_after_the_period(): void
+    {
+        [$root, $left, $right] = $this->tree();
+        $this->activate($root, 'B', '2027-10-14');
+        foreach ([$left, $right] as $partner) {
+            $partner->forceFill(['sponsor_id' => $root->id, 'current_rank' => PartnerRank::Leader->value])->save();
+        }
+        $third = User::factory()->create(['sponsor_id' => $root->id]);
+        $this->travelTo($this->tashkent('2026-11-07 23:59'));
+        $this->pv($left, '25000');
+        $this->pv($right, '25000');
+        $this->pv($third, '1000');
+
+        $this->settle('2026-11-08', '2026-11-08 00:05');
+
+        $history = UserRankHistory::where('user_id', $root->id)->sole();
+        $this->assertSame([PartnerRank::Silver->value, '2026-11-07 23:59:59'], [$history->rank, $history->awarded_at->setTimezone('Asia/Tashkent')->format('Y-m-d H:i:s')]);
+        // 2% of 51 000.
+        $this->assertDatabaseHas('bonus_payouts', ['user_id' => $root->id, 'type' => 'pool', 'amount' => '1020.00']);
     }
 }

@@ -44,8 +44,7 @@ final class ProjectionService
             DB::select("SELECT pg_advisory_xact_lock_shared(hashtextextended('tree-topology', 0))");
             $sourceIds = $purchaserIds ?? User::where('role', 'partner')->pluck('id')->all();
             $sourceIds = array_values(array_unique(array_map('intval', $sourceIds)));
-            $ancestors = $this->tree->ancestorsOf($sourceIds);
-            $contributors = array_values(array_unique([...$sourceIds, ...array_map(fn (object $row): int => (int) $row->ancestor_id, $ancestors)]));
+            $contributors = array_values(array_unique([...$sourceIds, ...$this->tree->ancestorIdsOf($sourceIds)]));
             $sponsors = User::whereIn('id', $contributors)->whereNotNull('sponsor_id')->pluck('sponsor_id')->all();
             $affected = array_values(array_unique([...$contributors, ...$sponsors]));
             foreach (array_chunk($affected, 500) as $ids) {
@@ -58,7 +57,8 @@ final class ProjectionService
                 $this->refreshBonuses($period, $ids);
             }
             $qualified = UserPeriodActivity::where('activity_period_id', $period->id)->whereIn('user_id', $contributors)->where('is_active', true)->where('personal_pv', '>', 0)->pluck('user_id')->all();
-            $this->ranks->recalculate($contributors, $qualified);
+            // A purchase recounted after its period ended still earned the rank in that period; a placement earns it when it is made.
+            $this->ranks->recalculate($contributors, $qualified, $placed ? now() : $this->referenceMoment($period));
         }, attempts: 3);
     }
 
@@ -69,7 +69,7 @@ final class ProjectionService
     public function refreshPool(ActivityPeriod $period): void
     {
         $this->whileOpen($period, function () use ($period): void {
-            $shares = $this->pool->shares($this->pool->calculate($period)['markets']);
+            $shares = $this->pool->shares($this->pool->calculate($period)['tiers']);
             // A participant may have no activity in the period yet.
             $this->refreshProjections($period, User::whereIn('id', array_keys($shares))
                 ->whereNotIn('id', UserPeriodActivity::where('activity_period_id', $period->id)->select('user_id'))->orderBy('id')->pluck('id')->all());
@@ -139,7 +139,7 @@ final class ProjectionService
     {
         DB::select("SELECT pg_advisory_xact_lock_shared(hashtextextended('tree-topology', 0))");
         $this->reconcileContributions($period, $purchaserIds);
-        $this->ranks->recalculate(array_values(array_unique(array_map(fn (object $row): int => (int) $row->ancestor_id, $this->tree->ancestorsOf($purchaserIds)))));
+        $this->ranks->recalculate($this->tree->ancestorIdsOf($purchaserIds));
     }
 
     /** @param array<int> $ids */

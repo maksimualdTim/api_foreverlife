@@ -80,8 +80,7 @@ final class SalesSummary
     }
 
     /**
-     * Start programs activated by buying separate products, and what those products cost. The purchases are the ones
-     * ProgramService::activateStartProgram counts: since the user's previous program ended, up to the activation.
+     * Start programs activated by buying separate products, and what the products of the activating orders cost.
      *
      * @return array{count: int, amount: string}
      */
@@ -89,9 +88,7 @@ final class SalesSummary
     {
         $purchases = DB::table('order_items')->join('orders', 'orders.id', '=', 'order_items.order_id')->whereColumn('orders.user_id', 'user_programs.user_id')
             ->where('orders.wallet', 'regular_balance')->where('order_items.type', 'product_purchase')->where('order_items.pv', '>', 0)
-            ->whereColumn('orders.created_at', '<=', 'user_programs.activated_at')
-            ->whereRaw("orders.created_at >= COALESCE((SELECT MAX(previous.expires_at) FROM user_programs previous WHERE previous.user_id = user_programs.user_id AND previous.expires_at <= user_programs.activated_at), '-infinity')")
-            ->selectRaw('SUM(order_items.line_total)');
+            ->whereColumn('orders.created_at', 'user_programs.activated_at')->selectRaw('SUM(order_items.line_total)');
         $activations = $scope(DB::table('user_programs')->join('users', 'users.id', '=', 'user_programs.user_id')
             ->where('user_programs.program', self::PROGRAMS['start'])->whereNull('user_programs.order_item_id'), 'user_programs.activated_at', 'users.market')
             ->select('user_programs.id')->selectSub($purchases, 'amount');

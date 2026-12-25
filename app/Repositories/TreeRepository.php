@@ -32,6 +32,28 @@ class TreeRepository
     }
 
     /**
+     * Everyone above these users in the binary tree, each once. The pairs of ancestorsOf() for the whole network take hundreds of megabytes.
+     *
+     * @param  array<int>  $userIds
+     * @return list<int>
+     */
+    public function ancestorIdsOf(array $userIds): array
+    {
+        if ($userIds === []) {
+            return [];
+        }
+        $ids = implode(',', array_map('intval', $userIds));
+
+        return array_map(fn (object $row): int => (int) $row->user_id, DB::select(<<<SQL
+            WITH RECURSIVE ancestors AS (
+                SELECT parent_user_id AS user_id FROM binary_tree_nodes WHERE user_id IN ({$ids}) AND parent_user_id IS NOT NULL
+                UNION
+                SELECT n.parent_user_id FROM ancestors a JOIN binary_tree_nodes n ON n.user_id = a.user_id WHERE n.parent_user_id IS NOT NULL
+            ) SELECT user_id FROM ancestors
+            SQL));
+    }
+
+    /**
      * The user and everyone below them in the binary tree.
      *
      * @return list<int>

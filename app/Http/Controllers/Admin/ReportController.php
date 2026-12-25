@@ -85,7 +85,8 @@ final class ReportController extends Controller
     }
 
     /**
-     * Pool bonus statistics by network: the expected pools of the open period and the funds frozen by past accrual runs on the 8th.
+     * Pool bonus statistics: the expected pools of the open period and the funds frozen by past accrual runs on the 8th.
+     * An empty market stands for both networks.
      */
     public function poolBonuses(PoolBonusCalculator $pool, ActivityPeriodService $periods): JsonResponse
     {
@@ -95,7 +96,7 @@ final class ReportController extends Controller
         $paid = DB::table('bonus_payouts')->where('type', 'pool')->groupBy('bonus_settlement_id')
             ->selectRaw('bonus_settlement_id, SUM(amount) AS amount, COUNT(DISTINCT user_id) AS recipients')->get()->keyBy('bonus_settlement_id');
         $runs = PoolBonusFund::with('settlement.period')->orderByDesc('bonus_settlement_id')->orderByDesc('market')->orderBy('rank')
-            ->limit(24 * count(PoolBonusCalculator::TIERS) * count(PoolBonusCalculator::MARKETS))->get()
+            ->limit(24 * count(PoolBonusCalculator::TIERS))->get()
             ->groupBy('bonus_settlement_id')->map(fn ($funds, $settlementId): array => [
                 'run_at' => $this->iso($funds->first()->settlement->run_at),
                 'period' => ['starts_at' => $this->iso($funds->first()->settlement->period->starts_at), 'ends_at' => $this->iso($funds->first()->settlement->period->ends_at)],
@@ -110,9 +111,9 @@ final class ReportController extends Controller
 
         return response()->json([
             'current' => ['period' => ['starts_at' => $this->iso($period->starts_at), 'ends_at' => $this->iso($period->ends_at)],
-                'markets' => array_map(fn (string $market): array => ['market' => $market, 'company_pv' => $projection['markets'][$market]['company_pv'],
+                'markets' => [['market' => null, 'company_pv' => $projection['company_pv'],
                     'tiers' => array_map(fn (array $row): array => [...$tier($row['rank']), 'rank' => $row['rank'], 'minimum' => $row['minimum'], 'rate' => $row['rate'], 'fund' => $row['fund'],
-                        'participants' => count($row['participants']), 'share' => $row['share']], $projection['markets'][$market]['tiers'])], PoolBonusCalculator::MARKETS)],
+                        'participants' => count($row['participants']), 'share' => $row['share']], $projection['tiers'])]]],
             'runs' => $runs,
             'total_paid' => $this->decimal(DB::table('bonus_payouts')->where('type', 'pool')->sum('amount')),
         ]);
